@@ -1,0 +1,13 @@
+version: 1
+market: PL
+cases:
+  - {id: small, store: A, sku: AR-008-S, budget: 4000, total: 3690, expect: quoted}
+  - {id: medium, store: A, sku: AR-008-M, budget: 4000, total: 3813, expect: quoted}
+  - {id: large, store: A, sku: AR-008-L, budget: 4000, total: 3936, expect: quoted}
+  - {id: budget-exact, store: A, sku: AR-006-M, budget: 3567, total: 3567, expect: quoted}
+  - {id: one-cent-short, store: A, sku: AR-006-M, budget: 3566, total: 3567, expect: budget_exceeded}
+  - {id: shipping-over-budget, store: B, sku: AR-005-S, budget: 2000, total: 3321, expect: budget_exceeded}
+  - {id: unavailable-small, store: A, sku: AR-011-S, budget: 6000, total: null, expect: unavailable}
+  - {id: unavailable-large, store: B, sku: AR-009-L, budget: 6000, total: null, expect: unavailable}
+  - {id: purchase-large, store: A, sku: AR-007-L, budget: 3813, total: 3813, expect: completed}
+  - {id: ucp-parity, store: B, sku: AR-008-M, budget: 5000, total: 3813, expect: quoted}

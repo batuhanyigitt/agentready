@@ -3,6 +3,7 @@ defined( 'ABSPATH' ) || exit;
 if ( 'local' !== wp_get_environment_type() ) {
     return;
 }
+add_filter( 'pre_option_woocommerce_coming_soon', static fn() => 'no' );
 add_filter( 'pre_wp_mail', '__return_false' );
 add_filter( 'pre_option_ucpwc_stripe_secret_key', '__return_empty_string' );
 add_filter( 'pre_option_woocommerce_stripe_settings', '__return_empty_array' );

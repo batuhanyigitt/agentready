@@ -9,21 +9,44 @@ def read(port, path):
         return json.load(response)
 
 
-currency = {"PL": "PLN", "DE": "EUR", "TR": "TRY"}[sys.argv[1]]
-catalogs = []
-for port in (8156, 8256):
-    products = read(port, "wp-json/wc/store/v1/products?per_page=100")
-    assert len(products) == 60
-    assert {p["sku"] for p in products} == {f"AR-{i:03d}" for i in range(1, 61)}
-    assert all(len(p["variations"]) == 3 for p in products)
-    assert all(p["prices"]["currency_code"] == currency for p in products)
-    catalogs.append({p["sku"]: p["prices"] for p in products})
-    cart = read(port, "wp-json/wc/store/v1/cart")
-    assert cart["payment_methods"] == ["agentready_mock"]
-    assert cart["totals"]["currency_code"] == currency
-assert catalogs[0] == catalogs[1]
-profile = read(8256, ".well-known/ucp")["ucp"]
-assert profile["version"] == "2026-04-08"
-assert "mock_payment_handler" in str(profile)
-assert "google_pay" not in str(profile)
-print(currency, "catalogs, carts and UCP discovery OK")
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+CURRENCIES = {"PL": "PLN", "DE": "EUR", "TR": "TRY"}
+
+
+def preflight(market, read=read):
+    currency = CURRENCIES[market]
+    catalogs = []
+    for port in (8156, 8256):
+        products = read(port, "wp-json/wc/store/v1/products?per_page=100")
+        require(len(products) == 60, "Unexpected product count")
+        require({p["sku"] for p in products} == {f"AR-{i:03d}" for i in range(1, 61)}, "Unexpected SKUs")
+        require(all(len(p["variations"]) == 3 for p in products), "Invalid variations")
+        require(all(p["prices"]["currency_code"] == currency for p in products), "Wrong catalog currency")
+        catalogs.append({p["sku"]: p["prices"] for p in products})
+        cart = read(port, "wp-json/wc/store/v1/cart")
+        require(cart["payment_methods"] == ["agentready_mock"], "Only mock payment is allowed")
+        require(cart["totals"]["currency_code"] == currency, "Wrong cart currency")
+    require(catalogs[0] == catalogs[1], "Catalog prices differ")
+    profile = read(8256, ".well-known/ucp")["ucp"]
+    version = "2026-04-08"
+    require(profile["version"] == version, "Unsupported UCP version")
+    expected = {
+        "dev.mock.payment_handler": [{
+            "id": "mock_payment_handler",
+            "name": "mock_payment_handler",
+            "version": version,
+            "spec": f"https://ucp.dev/{version}/schemas/mock_payment_handler/spec",
+            "config": {"mode": "mock"},
+        }]
+    }
+    require(profile.get("payment_handlers") == expected, "Expected only the UCP mock handler")
+    return expected
+
+
+if __name__ == "__main__":
+    preflight(sys.argv[1])
+    print(CURRENCIES[sys.argv[1]], "catalogs, carts and UCP discovery OK")

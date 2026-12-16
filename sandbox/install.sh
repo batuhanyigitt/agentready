@@ -2,15 +2,24 @@
 set -eu
 cd "$(dirname "$0")/.."
 fetch() {
-  if [ ! -s ".git/$1" ]; then
-    curl -fsSL "$2" -o ".git/$1.part"
-    mv ".git/$1.part" ".git/$1"
+  local target=".git/$1" candidate=".git/$1"
+  if [ ! -s "$target" ]; then
+    candidate="$target.part"
+    curl -fsSL --proto '=https' "$2" -o "$candidate"
+  fi
+  if ! printf '%s  %s\n' "$3" "$candidate" | shasum -a 256 -c -; then
+    echo "Integrity check failed for $1" >&2
+    exit 1
+  fi
+  if [ "$candidate" != "$target" ]; then
+    mv "$candidate" "$target"
   fi
 }
-fetch wp.phar https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
-fetch wc.zip https://downloads.wordpress.org/plugin/woocommerce.11.3.2.zip
-fetch m.zip https://github.com/WordPress/mcp-adapter/releases/download/v0.7.3/mcp-adapter.zip
-fetch ucp.zip https://downloads.wordpress.org/plugin/ucp-acp-agent-for-woocommerce.0.1.0.zip
+fetch wp.phar https://raw.githubusercontent.com/wp-cli/builds/1ff5bf0db73ac8ea6a1ea1b4db88ed76ab6f7a28/phar/wp-cli.phar 9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161
+fetch wc.zip https://downloads.wordpress.org/plugin/woocommerce.11.3.2.zip fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455
+fetch m.zip https://github.com/WordPress/mcp-adapter/releases/download/v0.7.3/mcp-adapter.zip 425fe58a58a4ab938d8135556c8baf272f11cd2622b49b3ddfed43cdebff942d
+fetch ucp.zip https://downloads.wordpress.org/plugin/ucp-acp-agent-for-woocommerce.0.1.0.zip 168a5ab9636b4802c70e0805d1f7bf08a81115a4215205f24a38112cc18e4a4e
+if [ "${1:-}" = --verify-only ]; then exit 0; fi
 for site in a b; do
   container=agentready-$site-1
   port=8156

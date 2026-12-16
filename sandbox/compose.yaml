@@ -1,6 +1,6 @@
 name: agentready
 x-db: &db
-  image: mariadb:11
+  image: mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
   environment:
     MARIADB_DATABASE: wordpress
     MARIADB_USER: wordpress
@@ -12,7 +12,7 @@ x-db: &db
     retries: 30
     timeout: 5s
 x-site: &site
-  image: wordpress:latest
+  image: wordpress@sha256:5514072bf6fadd563e98959724880fbc0afb99455a8644e878d373aabf7706d5
   environment: &env
     WORDPRESS_DB_USER: wordpress
     WORDPRESS_DB_PASSWORD: ${AR_DB_PASSWORD}
@@ -23,7 +23,7 @@ x-site: &site
       define('DISALLOW_FILE_EDIT', true);
 services:
   gateway:
-    image: nginxinc/nginx-unprivileged:1.28.0-alpine
+    image: nginxinc/nginx-unprivileged@sha256:c97ff0bf7cbae369953c6da1232ec14ad9f971d66360c5698db0856a4cd657a0
     depends_on: [a, b]
     networks: [default, ingress]
     ports: ["127.0.0.1:8156:8156", "127.0.0.1:8256:8256"]
