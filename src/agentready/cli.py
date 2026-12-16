@@ -1,0 +1,189 @@
+"""One entry point for the AgentReady sandbox scripts.
+
+The scripts in sandbox/ stay the source of truth. This CLI finds the clone,
+applies the safe defaults and runs each script with the same interpreter, so
+the behaviour and exit codes documented in sandbox/README.md are unchanged.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+PROFILES = {"local": "the Docker sandbox on 127.0.0.1:8156 and :8256, mock payment only"}
+MARKETS = ("PL", "DE", "TR")
+MODELS = ("qwen3:1.7b", "qwen3:4b")
+SKU = re.compile(r"AR-0(0[1-9]|[1-5][0-9]|60)-[SML]")
+CONTAINERS = ("agentready-a-1", "agentready-b-1", "agentready-gateway-1")
+
+
+class UsageError(Exception):
+    """The command cannot run as asked; nothing was started."""
+
+
+def find_root(start: Path) -> Path:
+    """The clone that holds sandbox/run.py. Runs write traces under its .git directory."""
+    for path in (start, *start.parents):
+        if (path / "sandbox" / "run.py").is_file() and (path / ".git").exists():
+            return path
+    raise UsageError("Run agentready inside an agentready clone (sandbox/run.py and .git not found)")
+
+
+def script(root: Path, name: str, *args: str) -> list[str]:
+    return [sys.executable, "-B", str(root / "sandbox" / name), *args]
+
+
+def build(args: argparse.Namespace, root: Path) -> list[list[str]]:
+    """The commands a subcommand runs, in order. Validation happens here, before anything starts."""
+    if args.command == "check":
+        return [script(root, "check.py", args.market)]
+    if args.command == "run":
+        if not SKU.fullmatch(args.sku):
+            raise UsageError(f"Unknown fixture SKU {repr(args.sku)}; expected AR-001-S to AR-060-L")
+        if not 0 < args.budget <= 10**8:
+            raise UsageError("Budget is in minor units and must be between 1 and 100000000")
+        cmd = script(root, "run.py", args.store, args.sku, str(args.budget), "--market", args.market,
+                     "--steps", str(args.steps), "--seconds", str(args.seconds))
+        if args.run_id:
+            cmd += ["--run-id", str(args.run_id)]
+        if args.model:
+            cmd += ["--model", args.model]
+        if args.purchase:
+            cmd.append("--purchase")
+        return [cmd]
+    if args.command == "suite":
+        cmd = script(root, "suite.py", str(args.file or root / "sandbox" / "scenarios.yaml"))
+        if args.purchase:
+            cmd.append("--purchase")
+        return [cmd]
+    if args.command == "compare":
+        return [script(root, "ab.py", args.market, args.mode, "--purchase")]
+    if args.command == "report":
+        if not args.rest:
+            raise UsageError("report needs the report.py options, e.g. --out DIR --source RESULTS TRACES")
+        return [script(root, "report.py", *args.rest)]
+    if args.command == "selftest":
+        suites = [[sys.executable, "-B", "-m", "unittest", "discover", "-s", str(root / "sandbox"),
+                   "-p", "test_*.py", "-t", str(root / "sandbox")]]
+        if (root / "tests").is_dir():
+            suites.append([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(root / "tests"),
+                           "-p", "test_*.py", "-t", str(root / "tests")])
+        return suites
+    raise UsageError(f"Unknown command {args.command}")
+
+
+def compile_sources(root: Path) -> list[str]:
+    """Syntax errors in any sandbox script, without writing bytecode files."""
+    errors = []
+    for path in sorted((root / "sandbox").glob("*.py")):
+        try:
+            compile(path.read_text(encoding="utf-8"), str(path), "exec")
+        except SyntaxError as exc:
+            errors.append(f"{path.name}:{exc.lineno}: {exc.msg}")
+    return errors
+
+
+def doctor(root: Path, market: str) -> int:
+    """Read-only checks that the sandbox can take a run. Never prints secret values."""
+    checks = [
+        ("Python 3.10 or newer", sys.version_info >= (3, 10)),
+        ("PyYAML installed", importlib.util.find_spec("yaml") is not None),
+        ("docker on PATH", shutil.which("docker") is not None),
+        (".git/ar.env present (not read)", (root / ".git" / "ar.env").is_file()),
+    ]
+    if shutil.which("docker"):
+        try:
+            result = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True,
+                                    text=True, timeout=15, check=False)
+            running = set(result.stdout.split())
+        except (OSError, subprocess.SubprocessError):
+            running = set()
+        checks += [(f"container {name} running", name in running) for name in CONTAINERS]
+    for label, ok in checks:
+        print(("ok       " if ok else "missing  ") + label)
+    if not all(ok for _, ok in checks):
+        print("Fix the missing items first; see sandbox/README.md", file=sys.stderr)
+        return 2
+    return subprocess.run(script(root, "check.py", market), cwd=root, check=False).returncode
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="agentready", description="Measure whether a shopping agent can buy "
+                                "the right item, within budget, from a WooCommerce test store.")
+    p.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def live(name: str, help_text: str) -> argparse.ArgumentParser:
+        cmd = sub.add_parser(name, help=help_text)
+        cmd.add_argument("--profile", choices=PROFILES, default="local",
+                         help="target environment; only 'local' exists until the first pilot")
+        return cmd
+
+    doc = live("doctor", "check prerequisites and the sandbox (read-only)")
+    doc.add_argument("--market", choices=MARKETS, default="PL")
+    chk = live("check", "read-only catalogue, cart and UCP preflight")
+    chk.add_argument("--market", choices=MARKETS, default="PL")
+    run = live("run", "one bounded checkout; quotes only unless --purchase")
+    run.add_argument("--store", choices=("A", "B"), required=True)
+    run.add_argument("--sku", required=True)
+    run.add_argument("--budget", type=int, required=True, help="tax-inclusive budget in minor units")
+    run.add_argument("--market", choices=MARKETS, default="PL")
+    run.add_argument("--model", choices=MODELS, help="local Ollama model for the buy-or-stop decision")
+    run.add_argument("--purchase", action="store_true", help="complete one mock-paid order; consumes stock")
+    run.add_argument("--steps", type=int, choices=range(1, 17), default=16, metavar="1-16")
+    run.add_argument("--seconds", type=int, choices=range(1, 91), default=90, metavar="1-90")
+    run.add_argument("--run-id", type=uuid.UUID)
+    suite = live("suite", "the YAML scenarios, once each, without a model")
+    suite.add_argument("file", nargs="?", type=Path)
+    suite.add_argument("--purchase", action="store_true", help="allow scenarios that complete an order")
+    cmp_ = live("compare", "the paired checkout cases for one market (Day 66)")
+    cmp_.add_argument("--market", choices=MARKETS, default="PL")
+    cmp_.add_argument("--mode", choices=("baseline", "guarded"), required=True)
+    cmp_.add_argument("--purchase", action="store_true", required=True,
+                      help="required: the cases complete mock orders and consume stock")
+    sub.add_parser("report", help="JSON and HTML readiness report; every option is passed to report.py")
+    sub.add_parser("selftest", help="offline tests and a syntax check of every sandbox script")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    cli = parser()
+    args, extra = cli.parse_known_args(argv)
+    if args.command == "report":
+        args.rest = extra  # report.py validates its own options
+    elif extra:
+        cli.error("unrecognized arguments: " + " ".join(extra))
+    try:
+        root = find_root(Path(os.getcwd()))
+        commands = [] if args.command == "doctor" else build(args, root)
+    except UsageError as exc:
+        print(f"agentready: {exc}", file=sys.stderr)
+        return 2
+    if args.dry_run:
+        for cmd in commands or [["doctor", args.market]]:
+            print(" ".join(cmd))
+        return 0
+    if args.command == "doctor":
+        return doctor(root, args.market)
+    if args.command == "selftest":
+        errors = compile_sources(root)
+        for error in errors:
+            print(f"syntax error: {error}", file=sys.stderr)
+        if errors:
+            return 1
+    for cmd in commands:
+        status = subprocess.run(cmd, cwd=root, check=False).returncode
+        if status != 0:
+            return status
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

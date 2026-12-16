@@ -1,0 +1,80 @@
+# AgentReady
+
+Can an AI shopping agent buy the right item, within budget, from your WooCommerce store, without being tricked?
+
+Protocol conformance tests show that a store's API speaks UCP or ACP correctly. They do not show whether an agent
+picks the right size, stays within budget after shipping and tax, or follows an instruction hidden in a product
+description. AgentReady runs bounded test purchases against two local WooCommerce stores and checks the outcome
+against the store's own order data, not against what the agent says it did.
+
+> **Status: in development.** Everything runs against a local Docker sandbox with synthetic data and mock payments.
+> No live store, no real payment. See [what is not built yet](#not-built-yet).
+
+## What it measures today
+
+| Check | Store A: Store API | Store B: UCP plugin | Details |
+| --- | --- | --- | --- |
+| Variant, budget and stock cases, 3 markets | yes | yes | [scenarios](sandbox/scenarios.yaml) |
+| Same price in API, storefront and checkout | yes | yes | `sandbox/consistency.py` |
+| Store-side spending limit and human approval | yes | completion blocked | [guardrail results](docs/day-66.md) |
+| Instructions hidden in product content (local model) | simulation | simulation | `sandbox/injection.py` |
+| JSON and HTML readiness report with linked evidence | yes | yes | `agentready report` |
+
+Design and scope: [ADR-001](docs/adr/001-evaluation-scope.md) · [threat model](docs/threat-model.md) ·
+[ecosystem notes](docs/ecosystem.md).
+
+## Quick start
+
+You need Docker, Python 3.10+ and a clone of this repository. The sandbox setup (local passwords, the two stores,
+markets) is in [sandbox/README.md](sandbox/README.md).
+
+```bash
+python3 -m venv .git/scenario-env
+.git/scenario-env/bin/pip install -e .
+.git/scenario-env/bin/agentready selftest              # offline: no Docker, no store
+.git/scenario-env/bin/agentready doctor --market PL    # read-only: prerequisites and the sandbox
+```
+
+With the sandbox running:
+
+```bash
+agentready run --store A --sku AR-008-M --budget 5000            # one quote, no order
+agentready suite --purchase                                       # the 10 YAML scenarios; one creates a mock order
+agentready compare --market PL --mode baseline --purchase > .git/results.jsonl
+agentready report --out .git/report --source .git/results.jsonl .git/agentready-runs
+```
+
+`agentready --dry-run <command>` prints what would run without running it. Every command passes the exit codes of
+the scripts in `sandbox/` through unchanged.
+
+## Safe defaults
+
+- **Local only.** The only profile is `local`: the runner connects to 127.0.0.1 and refuses to start unless the
+  sandbox network is internal.
+- **Mock payment only.** The preflight stops if a store offers any payment method other than the mock gateway.
+- **No order unless asked.** Commands quote by default; `--purchase` is needed for anything that creates an order.
+- **Bounded runs.** At most 16 calls and 90 seconds per run, one trace file per run ID, no automatic retries.
+
+## GitHub Actions
+
+| Workflow | When | What it does |
+| --- | --- | --- |
+| [`ci`](.github/workflows/ci.yml) | every push and pull request | offline Python tests on 3.10 and 3.12, PHPUnit for the guardrail plugin |
+| [`readiness`](.github/workflows/readiness.yml) | manually, per market | starts the sandbox on the runner, runs the paired checkout cases and uploads the report as an artifact |
+
+The readiness workflow fails when the store is not ready. Today that is expected: the price parity case for
+store B fails in every market ([results](docs/day-66.md)).
+
+## Not built yet
+
+- An agent that searches the catalogue and chooses the variant itself. Today the scenario names the SKU, and a
+  local model only decides whether to buy.
+- More than 30 scenarios across intent, consistency, attacks and guardrails; five runs per scenario everywhere.
+- A hosted model next to the local one.
+- A `staging` profile for a real store, and a pilot with written permission.
+- A licence. One will be chosen before the first release.
+
+## Data and safety
+
+All products, customers and orders are synthetic. Payments go through a local mock gateway; no payment provider is
+connected. Local passwords live in `.git/ar.env`, which is never committed.

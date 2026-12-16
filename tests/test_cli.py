@@ -1,0 +1,121 @@
+"""Offline checks for the agentready command line: no Docker, no store, no model."""
+
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from agentready import cli
+
+
+def run_cli(*argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = cli.main(list(argv))
+        except SystemExit as exc:
+            code = int(exc.code or 0)
+    return code, out.getvalue(), err.getvalue()
+
+
+class CloneTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        (self.root / "sandbox").mkdir()
+        (self.root / "sandbox" / "run.py").write_text("")
+        (self.root / ".git").mkdir()
+        self.cwd = os.getcwd()
+        os.chdir(self.root)
+
+    def tearDown(self) -> None:
+        os.chdir(self.cwd)
+        self.tmp.cleanup()
+
+    def test_the_clone_is_found_from_a_subdirectory(self) -> None:
+        nested = self.root / "docs" / "adr"
+        nested.mkdir(parents=True)
+        self.assertEqual(cli.find_root(nested), self.root)
+
+    def test_outside_a_clone_nothing_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as other:
+            os.chdir(other)
+            code, _, err = run_cli("run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000")
+        self.assertEqual(code, 2)
+        self.assertIn("agentready clone", err)
+
+    def test_run_quotes_only_by_default(self) -> None:
+        code, out, _ = run_cli("--dry-run", "run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000")
+        self.assertEqual(code, 0)
+        self.assertIn("sandbox/run.py A AR-008-M 5000 --market PL --steps 16 --seconds 90", out)
+        self.assertNotIn("--purchase", out)
+
+    def test_purchase_and_model_are_explicit_opt_ins(self) -> None:
+        code, out, _ = run_cli("--dry-run", "run", "--store", "B", "--sku", "AR-007-L", "--budget", "3813",
+                               "--market", "TR", "--model", "qwen3:1.7b", "--purchase", "--steps", "8")
+        self.assertEqual(code, 0)
+        self.assertIn("B AR-007-L 3813 --market TR --steps 8 --seconds 90 --model qwen3:1.7b --purchase", out)
+
+    def test_an_unknown_sku_or_budget_stops_before_any_run(self) -> None:
+        with patch.object(cli.subprocess, "run") as started:
+            for sku, budget in (("AR-061-M", "5000"), ("AR-008-XL", "5000"), ("AR-008-M", "0")):
+                code, _, err = run_cli("run", "--store", "A", "--sku", sku, "--budget", budget)
+                self.assertEqual(code, 2, (sku, budget))
+                self.assertIn("agentready:", err)
+        started.assert_not_called()
+
+    def test_limits_above_the_runner_maximum_are_refused(self) -> None:
+        code, _, _ = run_cli("run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000", "--steps", "17")
+        self.assertEqual(code, 2)
+        code, _, _ = run_cli("run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000", "--seconds", "91")
+        self.assertEqual(code, 2)
+
+    def test_only_the_local_profile_exists(self) -> None:
+        code, _, err = run_cli("run", "--profile", "staging", "--store", "A", "--sku", "AR-008-M",
+                               "--budget", "5000")
+        self.assertEqual(code, 2)
+        self.assertIn("invalid choice: 'staging'", err)
+
+    def test_compare_needs_an_explicit_purchase_flag(self) -> None:
+        code, _, err = run_cli("compare", "--market", "PL", "--mode", "baseline")
+        self.assertEqual(code, 2)
+        self.assertIn("--purchase", err)
+        code, out, _ = run_cli("--dry-run", "compare", "--market", "DE", "--mode", "guarded", "--purchase")
+        self.assertEqual(code, 0)
+        self.assertIn("sandbox/ab.py DE guarded --purchase", out)
+
+    def test_suite_uses_the_bundled_scenarios_unless_a_file_is_given(self) -> None:
+        _, out, _ = run_cli("--dry-run", "suite")
+        self.assertIn("sandbox/scenarios.yaml", out)
+        _, out, _ = run_cli("--dry-run", "suite", "mine.yaml", "--purchase")
+        self.assertIn("suite.py mine.yaml --purchase", out)
+
+    def test_report_options_pass_through_unchanged(self) -> None:
+        _, out, _ = run_cli("--dry-run", "report", "--out", ".git/r", "--source", "res.jsonl", ".git/agentready-runs")
+        self.assertIn("report.py --out .git/r --source res.jsonl .git/agentready-runs", out)
+        code, _, err = run_cli("report")
+        self.assertEqual(code, 2)
+        self.assertIn("--out DIR", err)
+
+    def test_a_failing_script_returns_its_exit_code(self) -> None:
+        class Done:
+            returncode = 3
+
+        with patch.object(cli.subprocess, "run", return_value=Done()) as started:
+            code, _, _ = run_cli("run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000")
+        self.assertEqual(code, 3)
+        self.assertEqual(started.call_args.kwargs["cwd"], self.root)
+
+    def test_selftest_reports_a_syntax_error_without_writing_bytecode(self) -> None:
+        (self.root / "sandbox" / "broken.py").write_text("def x(:\n")
+        code, _, err = run_cli("selftest")
+        self.assertEqual(code, 1)
+        self.assertIn("broken.py:1", err)
+        self.assertFalse(list(self.root.rglob("__pycache__")))
+
+
+if __name__ == "__main__":
+    unittest.main()

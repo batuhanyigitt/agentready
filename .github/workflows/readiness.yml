@@ -1,0 +1,77 @@
+name: readiness
+
+on:
+  workflow_dispatch:
+    inputs:
+      market:
+        description: Market to test
+        type: choice
+        options: [PL, DE, TR]
+        default: PL
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readiness
+  cancel-in-progress: false
+
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MARKET: ${{ inputs.market }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install AgentReady
+        run: pip install -e .
+      - name: Start the sandbox with fresh local passwords
+        run: |
+          (umask 077; printf 'AR_DB_PASSWORD=%s\nAR_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .git/ar.env)
+          docker compose --env-file .git/ar.env -f sandbox/compose.yaml up -d --wait
+          for site in a b; do
+            for attempt in $(seq 1 60); do
+              if docker exec "agentready-$site-1" test -f /var/www/html/wp-config.php; then break; fi
+              sleep 2
+            done
+          done
+          bash sandbox/install.sh
+          if [ "$MARKET" != PL ]; then bash sandbox/market.sh "$MARKET"; fi
+      - name: Preflight
+        run: agentready doctor --market "$MARKET"
+      - name: Paired checkout cases (mock orders on a disposable store)
+        id: compare
+        run: |
+          set +e
+          agentready compare --market "$MARKET" --mode baseline --purchase | tee .git/results.jsonl
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Readiness report
+        id: report
+        if: always()
+        run: |
+          set +e
+          agentready report --out .git/readiness --source .git/results.jsonl .git/agentready-runs
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          mkdir -p readiness-report
+          cp .git/readiness/report.json .git/readiness/report.html .git/readiness/evidence.jsonl readiness-report/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: readiness-${{ inputs.market }}
+          path: readiness-report/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Fail when the store is not ready
+        if: always()
+        env:
+          COMPARE_EXIT: ${{ steps.compare.outputs.exit }}
+          REPORT_EXIT: ${{ steps.report.outputs.exit }}
+        run: |
+          echo "compare exit: $COMPARE_EXIT, report exit: $REPORT_EXIT"
+          test "$REPORT_EXIT" = 0
