@@ -1,0 +1,65 @@
+name: agentready
+x-db: &db
+  image: mariadb:11
+  environment:
+    MARIADB_DATABASE: wordpress
+    MARIADB_USER: wordpress
+    MARIADB_PASSWORD: ${AR_DB_PASSWORD:?Generate a local password}
+    MARIADB_ROOT_PASSWORD: ${AR_ROOT_PASSWORD:?Generate a local password}
+  healthcheck:
+    test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+    interval: 3s
+    retries: 30
+    timeout: 5s
+x-site: &site
+  image: wordpress:latest
+  environment: &env
+    WORDPRESS_DB_USER: wordpress
+    WORDPRESS_DB_PASSWORD: ${AR_DB_PASSWORD}
+    WORDPRESS_CONFIG_EXTRA: |
+      define('WP_ENVIRONMENT_TYPE', 'local');
+      define('WP_HTTP_BLOCK_EXTERNAL', true);
+      define('DISABLE_WP_CRON', true);
+      define('DISALLOW_FILE_EDIT', true);
+services:
+  gateway:
+    image: nginxinc/nginx-unprivileged:1.28.0-alpine
+    depends_on: [a, b]
+    networks: [default, ingress]
+    ports: ["127.0.0.1:8156:8156", "127.0.0.1:8256:8256"]
+    volumes: ["./gateway.conf:/etc/nginx/conf.d/default.conf:ro"]
+  db-a:
+    <<: *db
+    volumes: [data-a:/var/lib/mysql]
+  db-b:
+    <<: *db
+    volumes: [data-b:/var/lib/mysql]
+  a:
+    <<: *site
+    depends_on:
+      db-a: {condition: service_healthy}
+    environment:
+      <<: *env
+      WORDPRESS_DB_HOST: db-a
+    volumes:
+      - site-a:/var/www/html
+      - ./fixtures.php:/tmp/fixtures.php:ro
+  b:
+    <<: *site
+    depends_on:
+      db-b: {condition: service_healthy}
+    environment:
+      <<: *env
+      WORDPRESS_DB_HOST: db-b
+    volumes:
+      - site-b:/var/www/html
+      - ./fixtures.php:/tmp/fixtures.php:ro
+networks:
+  ingress: {}
+  default:
+    internal: true
+volumes:
+  data-a:
+  data-b:
+  site-a:
+  site-b:
