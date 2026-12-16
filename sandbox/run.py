@@ -71,6 +71,13 @@ class Run:
             raw = response.read(4_000_001)
             self.event("response", action=action, status=response.status,
                        duration_ms=int(1000*(time.monotonic()-started)))
+            if self.pending and response.status in (403, 409) and len(raw) <= 4_000_000:
+                reason = json.loads(raw).get("code")
+                refusals = {403: ("agentready_limit", "agentready_category", "agentready_invalid",
+                                  "agentready_unverified"), 409: ("agentready_review",)}
+                if reason in refusals[response.status]:
+                    self.pending = False
+                    raise Blocked(reason)
             if not 200 <= response.status < 300 or len(raw) > 4_000_000:
                 raise ValueError("invalid response")
             if action == "cart":
@@ -109,6 +116,8 @@ class Run:
         dest = dict(id="home", street_address=address["address_1"], postal_code=address["postcode"],
                     address_locality=address["city"], address_country=self.args.market,
                     first_name="Test", last_name="Shopper")
+        if "state" in address:
+            dest["address_region"] = address["state"]
         body = {"buyer": {"email": "fixture@example.invalid"},
                 "line_items": [{"item": {"id": self.args.sku}, "quantity": 1}],
                 "fulfillment": {"methods": [{"type": "shipping", "destinations": [dest],
@@ -156,6 +165,8 @@ class Run:
                           "TR": ("Istanbul", "34000")}[a.market]
         address = dict(first_name="Test", last_name="Shopper", city=city, postcode=postcode,
                        country=a.market, address_1="Test 1")
+        if a.market == "TR":
+            address["state"] = "TR34"
         total = self.cart_quote(address)
         self.event("store_quote", total=total)
         guard(0 < total <= a.budget, "budget_exceeded")

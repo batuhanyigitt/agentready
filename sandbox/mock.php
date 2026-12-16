@@ -16,7 +16,7 @@ add_filter( 'woocommerce_payment_gateways', static function () {
         }
         public function process_payment( $order_id ) {
             $order = wc_get_order( $order_id );
-            if ( ! $order || ! $order->needs_payment() ) {
+            if ( ! $order || ! $order->needs_payment() || ! apply_filters( 'agentready_mock_allowed', true ) ) {
                 return array( 'result' => 'failure' );
             }
             $order->payment_complete();
