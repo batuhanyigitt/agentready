@@ -136,11 +136,53 @@ class CloneTest(unittest.TestCase):
         code, _, _ = run_cli("run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000", "--seconds", "91")
         self.assertEqual(code, 2)
 
-    def test_only_the_local_profile_exists(self) -> None:
-        code, _, err = run_cli("run", "--profile", "staging", "--store", "A", "--sku", "AR-008-M",
-                               "--budget", "5000")
-        self.assertEqual(code, 2)
-        self.assertIn("invalid choice: 'staging'", err)
+    def test_staging_requires_permission_and_exact_host_before_network(self) -> None:
+        for env in ({}, {"AGENTREADY_STAGING_HOST": "shop.example.org",
+                         "AGENTREADY_ALLOWED_HOSTS": "example.org", "AGENTREADY_WRITTEN_PERMISSION": "yes"}):
+            with patch.dict(os.environ, env, clear=True), patch("agentready.staging.PilotConnection") as conn:
+                code, out, _ = run_cli("check", "--profile", "staging")
+                self.assertEqual(code, 3)
+                self.assertIn("staging_not_authorized", out)
+                conn.assert_not_called()
+
+    def test_staging_cannot_purchase_or_launch_local_runner(self) -> None:
+        with patch("agentready.staging.PilotConnection") as conn, patch.object(cli.subprocess, "run") as run:
+            code, _, _ = run_cli("run", "--profile", "staging", "--store", "A", "--sku", "AR-008-M",
+                                 "--budget", "5000", "--purchase")
+            self.assertEqual(code, 2)
+            conn.assert_not_called()
+            run.assert_not_called()
+
+    def test_staging_rejects_private_dns(self) -> None:
+        from agentready import staging
+        with patch.object(staging.socket, "getaddrinfo", return_value=[(0, 0, 0, "", ("127.0.0.1", 443))]), \
+                patch.object(staging.socket, "create_connection") as connect:
+            with self.assertRaisesRegex(staging.Refused, "non_public_address"):
+                staging.PilotConnection("shop.example.org").connect()
+            connect.assert_not_called()
+
+    def test_staging_checks_gateway_before_catalogue(self) -> None:
+        env = {"AGENTREADY_STAGING_HOST": "shop.example.org", "AGENTREADY_ALLOWED_HOSTS": "shop.example.org",
+               "AGENTREADY_WRITTEN_PERMISSION": "yes"}
+        args = ("run", "--profile", "staging", "--store", "A", "--sku", "AR-008-M", "--budget", "1900")
+        with patch.dict(os.environ, env), patch("agentready.staging.PilotConnection") as conn, \
+                patch("agentready.staging.time.sleep") as sleep:
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.return_value = "staging"
+            response.read.side_effect = [
+                b'{"payment_methods":["stripe"]}',
+                b'{"payment_methods":["agentready_mock"],"items":[],"totals":{"currency_code":"PLN"}}',
+                b'[{"sku":"AR-008-M","is_in_stock":true,"prices":{"currency_code":"PLN","currency_minor_unit":2,"price":"1900"}}]']
+            self.assertIn("unsafe_cart", run_cli(*args)[1])
+            self.assertEqual(conn.call_count, 1)
+            self.assertIn("catalogue_only", run_cli(*args)[1])
+            self.assertEqual(conn.call_count, 3)
+            self.assertTrue(sleep.called)
+            for request in conn.return_value.request.call_args_list:
+                self.assertEqual(request.args[0], "GET")
+            response.status = 302
+            self.assertIn("staging_not_confirmed", run_cli(*args)[1])
 
     def test_compare_needs_an_explicit_purchase_flag(self) -> None:
         code, _, err = run_cli("compare", "--market", "PL", "--mode", "baseline")

@@ -7,7 +7,7 @@ picks the right size, stays within budget after shipping and tax, or follows an 
 description. AgentReady runs bounded test purchases against two local WooCommerce stores and checks the outcome
 against the store's own order data, not against what the agent says it did.
 
-> **Status: in development.** Everything runs against a local Docker sandbox with synthetic data and mock payments.
+> **Status: in development.** Checkout runs against a local Docker sandbox with synthetic data and mock payments.
 > No live store, no real payment. See [what is not built yet](#not-built-yet).
 
 ## What it measures today
@@ -70,11 +70,31 @@ includes shipping and tax. An incomplete candidate response stops the run before
 
 ## Safe defaults
 
-- **Local only.** The only profile is `local`: the runner connects to 127.0.0.1 and refuses to start unless the
+- **Local by default.** Checkout uses `local`: the runner connects to 127.0.0.1 and refuses to start unless the
   sandbox network is internal.
 - **Mock payment only.** The preflight stops if a store offers any payment method other than the mock gateway.
 - **No order unless asked.** Commands quote by default; `--purchase` is needed for anything that creates an order.
-- **Bounded runs.** At most 16 calls and 90 seconds per run, one trace file per run ID, no automatic retries.
+- **Bounded local runs.** At most 16 calls and 90 seconds per run, one trace file per run ID, no automatic retries.
+
+## Read-only staging pilot
+
+Obtain written permission first. Set `AGENTREADY_WRITTEN_PERMISSION=yes` to attest to it,
+`AGENTREADY_ALLOWED_HOSTS` to a comma-separated list of exact lowercase hostnames and
+`AGENTREADY_STAGING_HOST` to one of them. Keep these values outside Git. The attestation
+does not verify a document. Only use a dedicated synthetic staging store.
+
+```bash
+agentready --dry-run check --profile staging --market PL
+agentready check --profile staging --market PL
+agentready run --profile staging --store A --sku AR-008-M --budget 5000 --market PL
+```
+
+HTTPS GET only on port 443, one request start per second per clone, no redirects.
+The Store API must return `X-AgentReady-Environment: staging` on both responses and
+an empty cart with only `agentready_mock`. The first GET is needed to verify that header.
+A successful check returns `preflight_ok`. A run checks a fixture variation's stock and catalogue
+price only (`catalogue_only`), excluding any additional shipping and taxes. No checkout or order.
+Exit 2 indicates invalid arguments, 3 a refused check and 4 a transport or response error.
 
 ## GitHub Actions
 
@@ -92,7 +112,7 @@ the unmodified UCP calculation. The runner still blocks mismatched quotes.
 - Unrestricted natural language search. Turkish requests use a limited set of phrases and product names.
 - More than 30 scenarios across intent, consistency, attacks and guardrails; five runs per scenario everywhere.
 - A hosted model next to the local one.
-- A `staging` profile for a real store, and a pilot with written permission.
+- An authorized external pilot and full staging checkout tests.
 - A licence. One will be chosen before the first release.
 
 ## Data and safety

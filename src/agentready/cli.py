@@ -211,8 +211,8 @@ def parser() -> argparse.ArgumentParser:
 
     def live(name: str, help_text: str) -> argparse.ArgumentParser:
         cmd = sub.add_parser(name, help=help_text)
-        cmd.add_argument("--profile", choices=PROFILES, default="local",
-                         help="target environment; only 'local' exists until the first pilot")
+        cmd.add_argument("--profile", choices=("local", "staging") if name in ("check", "run") else PROFILES, default="local",
+                         help="target environment (staging is read-only)")
         return cmd
 
     doc = live("doctor", "check prerequisites and the sandbox (read-only)")
@@ -256,6 +256,16 @@ def main(argv: list[str] | None = None) -> int:
         cli.error("unrecognized arguments: " + " ".join(extra))
     try:
         root = find_root(Path(os.getcwd()))
+        if getattr(args, "profile", None) == "staging":
+            from . import staging
+
+            if args.command == "check":
+                return staging.check(root, args.market, dry_run=args.dry_run)
+            if (args.store != "A" or not SKU.fullmatch(args.sku or "") or args.size
+                    or args.purchase or args.model or args.request_model or args.run_id
+                    or args.steps < 2 or args.seconds != 90 or not 0 < (args.budget or 0) <= 10**8):
+                raise UsageError("Staging supports only Store A fixture SKU and budget, read-only")
+            return staging.check(root, args.market or "PL", args.sku, args.budget, args.dry_run)
         commands = [] if args.command == "doctor" else build(args, root)
     except UsageError as exc:
         print(f"agentready: {exc}", file=sys.stderr)
