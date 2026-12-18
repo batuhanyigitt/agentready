@@ -12,13 +12,13 @@ from commerceflow.domain.rules import evaluate
 from knowledgecore.corpus import DocStatus, can_read, document_pages, load_corpus
 
 
-def policy(corpus, route):
+def policy(corpus, route, prefix=None):
     key = {"fulfil": "shipping", "closed": "returns"}[route]
     doc = corpus.get(f"oakline-{key}-policy")
     if doc.tenant != "oakline" or doc.status != DocStatus.ACTIVE or not can_read("customer", doc.access_level):
         raise ValueError("Non-public or inactive source")
     paragraphs = document_pages(corpus, doc)[0].split("\n\n")
-    prefix = "Orders placed and paid" if key == "shipping" else "You can return any item"
+    prefix = prefix or ("Orders placed and paid" if key == "shipping" else "You can return any item")
     passage = next(p for p in paragraphs if p.startswith(prefix))
     return escape(doc.id), escape(passage.replace("**", ""))
 
@@ -56,43 +56,92 @@ def market_view(folder, market, corpus):
         result = evaluate(order)
         if result.needs_review or result.route.value != "fulfil":
             raise ValueError("Order requires review")
-        source, passage = policy(corpus, result.route.value)
-        rows.append(f'<tr><td>{sku}</td><td>{amount:.2f} {order.currency}</td><td>Sevke uygun</td></tr>')
+        changed = order.model_copy(update={"total": amount + Decimal("1.00")})
+        review = evaluate(changed)
+        if not review.needs_review or "TOTAL_MISMATCH" not in review.codes:
+            raise ValueError("Unexpected review decision")
+        rows.append(f'<tr><td>{sku}</td><td>{amount:.2f} {order.currency}</td><td>Ready to fulfil</td></tr>')
     if len(rows) != 2:
         raise ValueError("Expected two simulated orders")
-    return f"""<section id="{market}"><h2>{market} · {len(attempts)} test geçti</h2>
-    <p>AgentReady &nbsp; / &nbsp; A ve B mağazaları M beden için AR-002-M seçti.</p>
-    <h3>CommerceFlow AI</h3><table><thead><tr><th>Ürün</th><th>Toplam</th><th>Karar</th></tr></thead>
-    <tbody>{''.join(rows)}</tbody></table>
-    <h3>KnowledgeCore AI</h3><p lang="en">{passage}</p><small>Kaynak · {source}</small>
-    <details><summary>Test sonuçlarını göster</summary><ul>
-    {''.join('<li>' + escape(a['category']) + ' · ' + escape(a['case']) + ' ✓</li>' for a in attempts)}
-    </ul></details></section>"""
+    tests = "".join(f"<tr><td>{escape(a['case'].replace('-', ' ').capitalize())}</td>"
+                    f"<td>{escape(a['store'])}</td><td>{escape(a['code'].replace('_', ' '))}</td></tr>"
+                    for a in attempts)
+    return {
+        "": f"""<h2>{len(attempts)} of {len(attempts)} checks passed</h2>
+        <p>Both stores selected <strong>AR-002-M</strong> for a medium hoodie.
+        Store A uses the WooCommerce Store API. Store B also checks the UCP quote.</p>
+        <table><tr><th>Scenario</th><th>Store</th><th>Observed result</th></tr>{tests}</table>""",
+        "commerceflow-ai": f"""<h2>2 orders ready to fulfil</h2>
+        <p>CommerceFlow checked synthetic orders reconstructed from AgentReady’s verified mock payments.
+        The rules compare item prices, shipping and tax with the order total.</p>
+        <table><tr><th>Product</th><th>Order total</th><th>Decision</th></tr>{''.join(rows)}</table>
+        <details><summary>What if the second total increases by 1.00 {order.currency}?</summary>
+        <p><strong>Human review required · TOTAL_MISMATCH</strong></p>
+        <p>The simulated total is {changed.total:.2f} {order.currency}. Items, shipping and tax still
+        add up to {amount:.2f} {order.currency}. The original order is unchanged.</p></details>""",
+    }
+
+
+def library(corpus):
+    items = []
+    for question, route, prefix in (
+        ("When will my order ship?", "fulfil", None),
+        ("What if my parcel is missing?", "fulfil", "If your tracking"),
+        ("How long do I have to return an item?", "closed", None),
+    ):
+        source, passage = policy(corpus, route, prefix)
+        items.append(f"""<details{' open' if not items else ''}><summary>{question}</summary>
+        <p>{passage.replace('**', '')}</p><small>Source · {source}</small></details>""")
+    return """<h2>Oakline customer policies</h2>
+    <p>Orders ready to fulfil lead to the shipping policy. Explore these sample questions.
+    Only active documents available to the customer role are included.</p>""" + "".join(items)
+
+
+PROJECTS = {
+    "": ("AgentReady", "Can a shopping agent stay within budget and choose the right size? Explore 33 tests across three markets."),
+    "commerceflow-ai": ("CommerceFlow AI", "Follow six test orders through fulfilment checks and see what triggers human review."),
+    "knowledgecore-ai": ("KnowledgeCore AI", "Read the customer-facing evidence behind shipping and return answers."),
+}
 
 
 def main(results, root, site):
     corpus = load_corpus(root)
-    panels = "".join(market_view(results / f"readiness-{m}", m, corpus) for m in MARKETS)
-    stamp = datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+    markets = {m: market_view(results / f"readiness-{m}", m, corpus) for m in MARKETS}
+    stamp = datetime.now(timezone.utc).strftime("%d %b %Y · %H:%M UTC")
     site.mkdir()
-    (site / "index.html").write_text(f"""<!doctype html><html lang="tr"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1"><title>AgentReady · Ortak demo</title>
-    <style>body{{margin:0 auto;padding:5vw;max-width:860px;background:#f1f6f7;color:#163546;font:16px/1.55 system-ui}}
-    header,section{{padding:clamp(16px,4vw,36px);border-radius:16px;background:white}}
-    header{{background:#102e41;color:white}}small,h3{{color:#10665c}}header small{{color:#91ecdb}}
-    h1,h2{{margin:8px 0}}nav{{display:flex;gap:8px;margin:18px 0}}button{{flex:1;padding:12px;border:0;
-    border-radius:9px;font:inherit;cursor:pointer;background:white;color:inherit}}button[aria-pressed=true]{{background:#12695e;color:white}}
-    table{{width:100%;border-collapse:collapse;font-size:clamp(12px,3vw,16px)}}th,td{{text-align:left;padding:9px 2px;border-bottom:1px solid #dce5e7}}
-    details{{margin-top:24px}}summary{{cursor:pointer}}footer{{padding:18px 0;font-size:14px}}</style>
-    <header><small>AGENTREADY &nbsp; / &nbsp; SENTETİK DEMO</small><h1>Mağazadan teslimata</h1>
-    Test alışverişi, sipariş kontrolü ve müşteriye açık sevkiyat politikası.</header>
-    <nav aria-label="Pazar"><button data-market="PL">Polonya</button><button data-market="DE">Almanya</button>
-    <button data-market="TR">Türkiye</button></nav>{panels}
-    <footer>{stamp} · GitHub Actions çıktısı. Siparişler test tutarlarından yeniden oluşturuldu.
-    Politika Oakline örnek mağazasına aittir. Gerçek ödeme veya sevkiyat yok.</footer>
-    <script>const buttons=document.querySelectorAll('button');for(const b of buttons)b.onclick=()=>{{
-    for(const s of document.querySelectorAll('section'))s.hidden=s.id!==b.dataset.market;
-    for(const t of buttons)t.setAttribute('aria-pressed',String(t===b))}};buttons[0].click()</script></html>""", encoding="utf-8")
+    for key, (title, intro) in PROJECTS.items():
+        base = "../" if key else "./"
+        links = "".join(f'<a href="{base}{slug + "/" if slug else ""}"'
+                        + (' aria-current="page"' if slug == key else '') + f'>{info[0]}</a>'
+                        for slug, info in PROJECTS.items())
+        if key == "knowledgecore-ai":
+            body = "<section>" + library(corpus) + "</section>"
+        else:
+            body = """<div role="group" aria-label="Market"><button data-market="PL">Poland</button>
+            <button data-market="DE">Germany</button><button data-market="TR">Turkey</button></div>"""
+            body += "".join(f'<section id="{m}">{views[key]}</section>' for m, views in markets.items())
+        target = site / key
+        target.mkdir(exist_ok=True)
+        (target / "index.html").write_text(f"""<!doctype html><html lang="en"><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · Commerce demo</title>
+        <style>body{{margin:0 auto;padding:3vw;max-width:920px;background:#f1f6f7;color:#163546;font:16px/1.55 system-ui}}
+        header,section{{padding:clamp(16px,4vw,36px);border-radius:16px;background:white}}
+        header{{background:#102e41;color:white}}small,a,summary{{color:#10665c}}header small{{color:#91ecdb;letter-spacing:2px}}
+        h1,h2{{margin:8px 0;line-height:1.2}}h1{{font-size:clamp(26px,5vw,46px)}}nav,div{{display:flex;gap:8px;margin:14px 0;flex-wrap:wrap}}
+        button,nav a{{flex:auto;padding:12px 6px;border:0;text-align:center;text-decoration:none;
+        border-radius:9px;font:inherit;font-weight:600;cursor:pointer;background:white}}
+        button[aria-pressed=true],a[aria-current]{{background:#12695e;color:white}}
+        table{{width:100%;border-collapse:collapse;font-size:clamp(12px,3vw,16px)}}th,td{{text-align:left;padding:9px 2px;border-bottom:1px solid #dce5e7}}
+        details{{margin-top:16px;padding:14px;background:#f1f6f7;border-radius:10px}}summary{{cursor:pointer;font-weight:650}}
+        footer{{padding:18px 0;font-size:14px}}section{{margin-top:14px}}</style>
+        <nav aria-label="Projects">{links}</nav><header><small>COMMERCE LAB · SYNTHETIC DEMO</small>
+        <h1>{title}</h1>{intro}</header><main>{body}</main>
+        <footer>Built {stamp} by GitHub Actions · <a href="https://github.com/batuhanyigitt/{key or 'agentready'}">View source</a>
+        <br>Read-only snapshot. No live payments, shipments or chat sessions.</footer>
+        <script>const buttons=document.querySelectorAll('button');for(const b of buttons)b.onclick=()=>{{
+        for(const s of document.querySelectorAll('section'))s.hidden=s.id!==b.dataset.market;
+        for(const t of buttons)t.setAttribute('aria-pressed',String(t===b))}};buttons[0]?.click()</script></html>""",
+                                           encoding="utf-8")
 
 
 if __name__ == "__main__":
