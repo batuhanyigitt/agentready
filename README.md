@@ -38,6 +38,7 @@ python3 -m venv .git/scenario-env
 With the sandbox running:
 
 ```bash
+agentready run --store A --request "50 PLN bütçem var, bana M beden bir sweatshirt bul"
 agentready run --store A --product Hoodie --size M --budget 5000  # lowest in-stock catalogue price
 agentready run --store A --sku AR-008-M --budget 5000            # one quote, no order
 agentready suite --purchase                                       # the 10 YAML scenarios; one creates a mock order
@@ -48,7 +49,12 @@ agentready report --out .git/report --source .git/results.jsonl .git/agentready-
 `agentready --dry-run <command>` prints what would run without running it. Every command passes the exit codes of
 the scripts in `sandbox/` through unchanged.
 
-Use either `--sku` or `--product` with `--size` (S, M, L). Selection uses the lowest in-stock
+For quote-only Turkish requests, give one amount and currency (PLN → PL, EUR → DE, TL/TRY → TR),
+one size and one product. Examples include `M beden ceket istiyorum, bütçem 28,56 EUR` and
+`100 TL S beden tişört bul`. The parser accepts up to two decimal places. It rejects conflicting
+markets, unsupported phrases and purchase flags before contacting the store.
+
+For structured runs use either `--sku` or `--product` with `--size` (S, M, L). Selection uses the lowest in-stock
 catalogue price, then SKU for ties. The selected SKU appears in the result. The final budget check
 includes shipping and tax. An incomplete candidate response stops the run before adding to cart.
 
@@ -73,7 +79,7 @@ the unmodified UCP calculation. The runner still blocks mismatched quotes.
 
 ## Not built yet
 
-- Free-text product search. The CLI currently uses exact product types and sizes.
+- Unrestricted natural language search. Turkish requests use a limited set of phrases and product names.
 - More than 30 scenarios across intent, consistency, attacks and guardrails; five runs per scenario everywhere.
 - A hosted model next to the local one.
 - A `staging` profile for a real store, and a pilot with written permission.

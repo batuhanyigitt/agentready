@@ -47,6 +47,32 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("agentready clone", err)
 
+    def test_turkish_request_builds_a_quote_without_raw_text(self) -> None:
+        for text, expected in (
+            ("50 PLN bütçem var, bana M beden bir sweatshirt bul", "5000 PL Hoodie M"),
+            ("L beden ceket istiyorum, bütçem 28,56 EUR", "2856 DE Jacket L"),
+            ("En fazla 75.5 TL S beden TİŞÖRT bul.", "7550 TR Tee S"),
+            ("100 TRY bütçeyle M beden kapüşonlu sweatshirt bul", "10000 TR Hoodie M"),
+        ):
+            with self.subTest(text=text):
+                budget, market, product, size = expected.split()
+                code, out, _ = run_cli("--dry-run", "run", "--store", "B", "--request", text)
+                self.assertEqual(code, 0)
+                self.assertIn(f"B auto {budget} --market {market}", out)
+                self.assertIn(f"--product {product} --size {size}", out)
+                self.assertNotIn(text, out)
+                self.assertNotIn("--purchase", out)
+
+    def test_unsafe_or_ambiguous_request_never_starts_runner(self) -> None:
+        with patch.object(cli.subprocess, "run") as started:
+            for text in ("50 PLN M hoodie ve S yelek", "0 TL S kazak", "1000000.01 EUR M shirt",
+                         "50 PLN M hoodie satın al", "50 PLN hoodie", "50 USD S tee",
+                         "50 PLN M ceket 25 EUR", "5.000 TL S kazak", "x" * 181):
+                self.assertEqual(run_cli("run", "--store", "A", "--request", text)[0], 2)
+            for extra in (("--market", "DE"), ("--purchase",), ("--budget", "1"), ("--size", "M")):
+                self.assertEqual(run_cli("run", "--store", "A", "--request", "50 PLN M hoodie", *extra)[0], 2)
+        started.assert_not_called()
+
     def test_run_quotes_only_by_default(self) -> None:
         code, out, _ = run_cli("--dry-run", "run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000")
         self.assertEqual(code, 0)

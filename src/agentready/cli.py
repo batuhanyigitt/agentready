@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -40,21 +41,55 @@ def script(root: Path, name: str, *args: str) -> list[str]:
     return [sys.executable, "-B", str(root / "sandbox" / name), *args]
 
 
+PRODUCT_NAMES = {
+    "tişört": "Tee", "tee": "Tee", "hoodie": "Hoodie", "sweatshirt": "Hoodie",
+    "kapüşonlu sweatshirt": "Hoodie", "ceket": "Jacket", "jacket": "Jacket",
+    "kazak": "Sweater", "sweater": "Sweater", "yelek": "Vest", "vest": "Vest",
+    "gömlek": "Shirt", "shirt": "Shirt",
+}
+CURRENCY_MARKETS = {"pln": "PL", "eur": "DE", "try": "TR", "tl": "TR"}
+MONEY = r"(?P<whole>[0-9]{1,7})(?:[,.](?P<fraction>[0-9]{1,2}))? *(?P<currency>pln|eur|try|tl)"
+ITEM = r"(?:bana )?(?P<size>[sml]) (?:beden )?(?:bir )?(?P<product>(?:kapüşonlu )?[a-zçğıöşü]+)"
+
+
+def parse_request(text: str) -> tuple[str, str, int, str]:
+    """Return one fixture product, size, minor-unit budget and market, or fail before I/O."""
+    if not 1 <= len(text) <= 180 or not text.isprintable():
+        raise UsageError("Invalid shopping request")
+    text = " ".join(unicodedata.normalize("NFC", text).replace("İ", "i").lower().split())
+    match = re.fullmatch(r"(?:en fazla )?" + MONEY + r"(?: bütçem var| bütçeyle)?[,]? " + ITEM
+                         + r"(?: bul| istiyorum)?[.!]?", text)
+    if not match:
+        match = re.fullmatch(ITEM + r"(?: bul| istiyorum)?,? (?:bütçem|en fazla) " + MONEY + r"[.!]?", text)
+    if not match or match["product"] not in PRODUCT_NAMES:
+        raise UsageError("Expected one request such as '50 PLN bütçem var, bana M beden bir sweatshirt bul'")
+    amount = int(match["whole"]) * 100 + int((match["fraction"] or "").ljust(2, "0"))
+    return PRODUCT_NAMES[match["product"]], match["size"].upper(), amount, CURRENCY_MARKETS[match["currency"]]
+
+
 def build(args: argparse.Namespace, root: Path) -> list[list[str]]:
     """The commands a subcommand runs, in order. Validation happens here, before anything starts."""
     if args.command == "check":
         return [script(root, "check.py", args.market)]
     if args.command == "run":
-        if bool(args.product) != bool(args.size):
+        product, size, budget, market = args.product, args.size, args.budget, args.market
+        if args.request is not None:
+            if size or budget is not None or args.purchase or args.model:
+                raise UsageError("Requests are quote-only and already specify size and budget")
+            product, size, budget, inferred = parse_request(args.request)
+            if market and market != inferred:
+                raise UsageError("Request currency does not match market")
+            market = inferred
+        if bool(product) != bool(size):
             raise UsageError("Use --product and --size together, without --sku")
         if args.sku is not None and not SKU.fullmatch(args.sku):
             raise UsageError(f"Unknown fixture SKU {repr(args.sku)}; expected AR-001-S to AR-060-L")
-        if not 0 < args.budget <= 10**8:
+        if budget is None or not 0 < budget <= 10**8:
             raise UsageError("Budget is in minor units and must be between 1 and 100000000")
-        cmd = script(root, "run.py", args.store, args.sku or "auto", str(args.budget), "--market", args.market,
+        cmd = script(root, "run.py", args.store, args.sku or "auto", str(budget), "--market", market or "PL",
                      "--steps", str(args.steps), "--seconds", str(args.seconds))
-        if args.product:
-            cmd += ["--product", args.product, "--size", args.size]
+        if product:
+            cmd += ["--product", product, "--size", size]
         if args.run_id:
             cmd += ["--run-id", str(args.run_id)]
         if args.model:
@@ -138,10 +173,11 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--store", choices=("A", "B"), required=True)
     target = run.add_mutually_exclusive_group(required=True)
     target.add_argument("--sku")
+    target.add_argument("--request", help="Turkish shopping request, quote only")
     target.add_argument("--product", choices=("Tee", "Hoodie", "Jacket", "Sweater", "Vest", "Shirt"))
     run.add_argument("--size", choices=("S", "M", "L"))
-    run.add_argument("--budget", type=int, required=True, help="tax-inclusive budget in minor units")
-    run.add_argument("--market", choices=MARKETS, default="PL")
+    run.add_argument("--budget", type=int, help="tax-inclusive budget in minor units")
+    run.add_argument("--market", choices=MARKETS)
     run.add_argument("--model", choices=MODELS, help="local Ollama model for the buy-or-stop decision")
     run.add_argument("--purchase", action="store_true", help="complete one mock-paid order; consumes stock")
     run.add_argument("--steps", type=int, choices=range(1, 17), default=16, metavar="1-16")
