@@ -1,0 +1,78 @@
+name: Commerce hub
+on:
+  push:
+    branches: [demo/commerce-hub]
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish verified demo to GitHub Pages
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commerce-hub
+  cancel-in-progress: false
+
+jobs:
+  readiness:
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [PL, DE, TR]
+    uses: ./.github/workflows/readiness.yml
+    with:
+      market: ${{ matrix.market }}
+  build:
+    needs: readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: batuhanyigitt/commerceflow-ai
+          ref: cd500fd7533cbb24282db8744d4aed2d325a6251
+          path: commerceflow-ai
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: batuhanyigitt/knowledgecore-ai
+          ref: 2b53f4399b1b0f47b4dff7d822f8b62048f9cd05
+          path: knowledgecore-ai
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: hub/requirements.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: readiness-*
+          path: results
+      - name: Evaluate orders and build public customer view
+        run: |
+          set -euo pipefail
+          python -m pip install -r hub/requirements.txt
+          PYTHONPATH=sandbox:commerceflow-ai/src:knowledgecore-ai/src python hub/build.py results knowledgecore-ai/corpus site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: site
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

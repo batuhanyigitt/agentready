@@ -1,6 +1,11 @@
 name: readiness
 
 on:
+  workflow_call:
+    inputs:
+      market:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       market:
