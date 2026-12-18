@@ -62,8 +62,9 @@ the scripts in `sandbox/` through unchanged.
 | [`ci`](.github/workflows/ci.yml) | every push and pull request | offline Python tests on 3.10 and 3.12, PHPUnit for the guardrail plugin |
 | [`readiness`](.github/workflows/readiness.yml) | manually, per market | starts the sandbox on the runner, runs the paired checkout cases and uploads the report as an artifact |
 
-The readiness workflow fails when the store is not ready. Today that is expected: the price parity case for
-store B fails in every market ([results](docs/day-66.md)).
+The readiness workflow fails on a comparison or report error. The local mock plugin now adds WooCommerce
+tax to store B’s single-item UCP quote and saved session. The [original results](docs/day-66.md) describe
+the unmodified UCP calculation. The runner still blocks mismatched quotes.
 
 ## Not built yet
 
