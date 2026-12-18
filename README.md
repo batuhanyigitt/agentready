@@ -38,6 +38,7 @@ python3 -m venv .git/scenario-env
 With the sandbox running:
 
 ```bash
+agentready run --store A --product Hoodie --size M --budget 5000  # lowest in-stock catalogue price
 agentready run --store A --sku AR-008-M --budget 5000            # one quote, no order
 agentready suite --purchase                                       # the 10 YAML scenarios; one creates a mock order
 agentready compare --market PL --mode baseline --purchase > .git/results.jsonl
@@ -46,6 +47,10 @@ agentready report --out .git/report --source .git/results.jsonl .git/agentready-
 
 `agentready --dry-run <command>` prints what would run without running it. Every command passes the exit codes of
 the scripts in `sandbox/` through unchanged.
+
+Use either `--sku` or `--product` with `--size` (S, M, L). Selection uses the lowest in-stock
+catalogue price, then SKU for ties. The selected SKU appears in the result. The final budget check
+includes shipping and tax. An incomplete candidate response stops the run before adding to cart.
 
 ## Safe defaults
 
@@ -60,7 +65,7 @@ the scripts in `sandbox/` through unchanged.
 | Workflow | When | What it does |
 | --- | --- | --- |
 | [`ci`](.github/workflows/ci.yml) | every push and pull request | offline Python tests on 3.10 and 3.12, PHPUnit for the guardrail plugin |
-| [`readiness`](.github/workflows/readiness.yml) | manually, per market | starts the sandbox on the runner, runs the paired checkout cases and uploads the report as an artifact |
+| [`readiness`](.github/workflows/readiness.yml) | manually, per market | checks SKU-free Hoodie M selection on A and B, runs paired checkout cases and uploads the report and selection results |
 
 The readiness workflow fails on a comparison or report error. The local mock plugin now adds WooCommerce
 tax to store B’s single-item UCP quote and saved session. The [original results](docs/day-66.md) describe
@@ -68,8 +73,7 @@ the unmodified UCP calculation. The runner still blocks mismatched quotes.
 
 ## Not built yet
 
-- An agent that searches the catalogue and chooses the variant itself. Today the scenario names the SKU, and a
-  local model only decides whether to buy.
+- Free-text product search. The CLI currently uses exact product types and sizes.
 - More than 30 scenarios across intent, consistency, attacks and guardrails; five runs per scenario everywhere.
 - A hosted model next to the local one.
 - A `staging` profile for a real store, and a pilot with written permission.

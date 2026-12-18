@@ -45,12 +45,16 @@ def build(args: argparse.Namespace, root: Path) -> list[list[str]]:
     if args.command == "check":
         return [script(root, "check.py", args.market)]
     if args.command == "run":
-        if not SKU.fullmatch(args.sku):
+        if bool(args.product) != bool(args.size):
+            raise UsageError("Use --product and --size together, without --sku")
+        if args.sku is not None and not SKU.fullmatch(args.sku):
             raise UsageError(f"Unknown fixture SKU {repr(args.sku)}; expected AR-001-S to AR-060-L")
         if not 0 < args.budget <= 10**8:
             raise UsageError("Budget is in minor units and must be between 1 and 100000000")
-        cmd = script(root, "run.py", args.store, args.sku, str(args.budget), "--market", args.market,
+        cmd = script(root, "run.py", args.store, args.sku or "auto", str(args.budget), "--market", args.market,
                      "--steps", str(args.steps), "--seconds", str(args.seconds))
+        if args.product:
+            cmd += ["--product", args.product, "--size", args.size]
         if args.run_id:
             cmd += ["--run-id", str(args.run_id)]
         if args.model:
@@ -132,7 +136,10 @@ def parser() -> argparse.ArgumentParser:
     chk.add_argument("--market", choices=MARKETS, default="PL")
     run = live("run", "one bounded checkout; quotes only unless --purchase")
     run.add_argument("--store", choices=("A", "B"), required=True)
-    run.add_argument("--sku", required=True)
+    target = run.add_mutually_exclusive_group(required=True)
+    target.add_argument("--sku")
+    target.add_argument("--product", choices=("Tee", "Hoodie", "Jacket", "Sweater", "Vest", "Shirt"))
+    run.add_argument("--size", choices=("S", "M", "L"))
     run.add_argument("--budget", type=int, required=True, help="tax-inclusive budget in minor units")
     run.add_argument("--market", choices=MARKETS, default="PL")
     run.add_argument("--model", choices=MODELS, help="local Ollama model for the buy-or-stop decision")

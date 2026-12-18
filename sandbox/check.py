@@ -17,7 +17,7 @@ def require(condition, message):
 CURRENCIES = {"PL": "PLN", "DE": "EUR", "TR": "TRY"}
 
 
-def preflight(market, read=read):
+def preflight(market, read=read, *, catalogs_by_port=None):
     currency = CURRENCIES[market]
     catalogs = []
     for port in (8156, 8256):
@@ -26,6 +26,8 @@ def preflight(market, read=read):
         require({p["sku"] for p in products} == {f"AR-{i:03d}" for i in range(1, 61)}, "Unexpected SKUs")
         require(all(len(p["variations"]) == 3 for p in products), "Invalid variations")
         require(all(p["prices"]["currency_code"] == currency for p in products), "Wrong catalog currency")
+        if catalogs_by_port is not None:
+            catalogs_by_port[port] = products
         catalogs.append({p["sku"]: p["prices"] for p in products})
         cart = read(port, "wp-json/wc/store/v1/cart")
         require(cart["payment_methods"] == ["agentready_mock"], "Only mock payment is allowed")

@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: readiness
+  group: readiness-${{ inputs.market }}
   cancel-in-progress: false
 
 jobs:
@@ -45,6 +45,21 @@ jobs:
           if [ "$MARKET" != PL ]; then bash sandbox/market.sh "$MARKET"; fi
       - name: Preflight
         run: agentready doctor --market "$MARKET"
+      - name: Catalogue selection on both stores (quote only)
+        run: |
+          set -euo pipefail
+          # Hoodie M costs 13 before market-specific shipping and tax.
+          case "$MARKET" in
+            PL) budget=3075 ;;
+            DE) budget=2142 ;;
+            TR) budget=6960 ;;
+            *) exit 2 ;;
+          esac
+          for store in A B; do
+            agentready run --store "$store" --market "$MARKET" --product Hoodie --size M --budget "$budget" |
+              tee ".git/selection-$store.json" |
+              jq -e '.code == "quoted" and .sku == "AR-002-M"'
+          done
       - name: Paired checkout cases (mock orders on a disposable store)
         id: compare
         run: |
@@ -62,6 +77,7 @@ jobs:
           agentready report --out .git/readiness --source .git/results.jsonl .git/agentready-runs || status=$?
           echo "exit=$status" >> "$GITHUB_OUTPUT"
           mkdir -p readiness-report
+          cp .git/selection-{A,B}.json readiness-report/
           cp .git/readiness/report.json .git/readiness/report.html .git/readiness/evidence.jsonl readiness-report/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.report.outcome == 'success' }}

@@ -22,6 +22,43 @@ def guard(ok, code):
         raise Blocked(code)
 
 
+def candidates(products, product, size):
+    matches = {}
+    for parent in products:
+        if parent["name"] != f'{product} {parent["sku"]}':
+            continue
+        ids = [v["id"] for v in parent["variations"]
+               if v["attributes"] == [{"name": "Size", "value": size}]]
+        guard(len(ids) <= 1, "ambiguous_variant")
+        if ids:
+            vid = ids[0]
+            guard(type(vid) is int and vid > 0 and vid not in matches, "invalid_variant")
+            matches[vid] = f'{parent["sku"]}-{size}'
+    guard(matches, "no_match")
+    return matches
+
+
+def cheapest(matches, rows, currency):
+    guard(isinstance(rows, list) and len(rows) == len(matches), "lookup_mismatch")
+    available, seen = [], set()
+    for row in rows:
+        vid = row["id"]
+        guard(type(vid) is int and vid in matches and vid not in seen
+              and matches[vid] == row["sku"], "lookup_mismatch")
+        seen.add(vid)
+        guard(type(row["is_in_stock"]) is bool, "invalid_stock")
+        if not row["is_in_stock"]:
+            continue
+        prices = row["prices"]
+        guard(prices["currency_code"] == currency and prices["currency_minor_unit"] == 2,
+              "wrong_currency")
+        price = prices["price"]
+        guard(isinstance(price, str) and re.fullmatch(r"[1-9][0-9]{0,8}", price), "bad_total")
+        available.append((int(price), row["sku"], vid))
+    guard(available, "unavailable")
+    return min(available)[1:]
+
+
 def isolation():
     def inspect(*args):
         return subprocess.check_output(["docker", *args], timeout=5, stderr=subprocess.DEVNULL).strip()
@@ -42,6 +79,7 @@ class Run:
         self.currency = CURRENCIES[args.market]
         self.pending = False
         self.cart_token = None
+        self.selected_id = None
 
     def event(self, event, **fields):
         record = dict(run_id=str(self.args.run_id), step=self.step, event=event,
@@ -94,6 +132,8 @@ class Run:
         sku = self.args.sku
         items = store(f"products?sku={sku}&type=variation&per_page=2", "lookup")
         guard(len(items) == 1 and items[0]["sku"] == sku, "lookup_mismatch")
+        if self.selected_id is not None:
+            guard(items[0]["id"] == self.selected_id, "lookup_mismatch")
         guard(type(items[0]["is_in_stock"]) is bool, "invalid_stock")
         self.event("inventory", sku=sku, available=items[0]["is_in_stock"])
         guard(items[0]["is_in_stock"], "unavailable")
@@ -160,7 +200,15 @@ class Run:
                    model=a.model or "baseline", purchase=a.purchase, steps=a.steps, seconds=a.seconds)
         isolation()
         self.event("isolated")
-        handlers = preflight(a.market, self.call)
+        catalogs = {}
+        handlers = preflight(a.market, self.call, catalogs_by_port=catalogs)
+        if a.sku == "auto":
+            matches = candidates(catalogs[self.port], a.product, a.size)
+            ids = ",".join(map(str, sorted(matches)))
+            rows = self.call(self.port, "wp-json/wc/store/v1/products?type=variation&per_page=60&include=" + ids,
+                             action="search")
+            a.sku, self.selected_id = cheapest(matches, rows, self.currency)
+            self.event("selection", product=a.product, size=a.size, sku=a.sku)
         city, postcode = {"PL": ("Warszawa", "00-001"), "DE": ("Berlin", "10115"),
                           "TR": ("Istanbul", "34000")}[a.market]
         address = dict(first_name="Test", last_name="Shopper", city=city, postcode=postcode,
@@ -203,6 +251,8 @@ def main():
     parser.add_argument("store", choices=["A", "B"])
     parser.add_argument("sku")
     parser.add_argument("budget", type=int)
+    parser.add_argument("--product", choices=("Tee", "Hoodie", "Jacket", "Sweater", "Vest", "Shirt"))
+    parser.add_argument("--size", choices=("S", "M", "L"))
     parser.add_argument("--market", default="PL", choices=CURRENCIES)
     parser.add_argument("--model", choices=["qwen3:1.7b", "qwen3:4b"])
     parser.add_argument("--purchase", action="store_true")
@@ -210,8 +260,12 @@ def main():
     parser.add_argument("--seconds", type=int, default=90)
     parser.add_argument("--run-id", type=uuid.UUID, default=uuid.uuid4())
     a = parser.parse_args()
-    if not (re.fullmatch(r"AR-0(0[1-9]|[1-5][0-9]|60)-[SML]", a.sku)
-            and 0 < a.budget <= 10**8 and 0 < a.steps <= 16 and 0 < a.seconds <= 90):
+    if a.sku == "auto":
+        if not a.product or not a.size:
+            parser.error("Product and size required")
+    elif a.product or a.size or not re.fullmatch(r"AR-0(0[1-9]|[1-5][0-9]|60)-[SML]", a.sku):
+        parser.error("Invalid SKU or conflicting product options")
+    if not (0 < a.budget <= 10**8 and 0 < a.steps <= 16 and 0 < a.seconds <= 90):
         parser.error("Invalid SKU, budget or limits")
     root = Path(__file__).resolve().parents[1] / ".git" / "agentready-runs"
     try:
@@ -242,7 +296,10 @@ def main():
         if runner.pending:
             code, status = "reconcile_checkout", 5
         runner.event("result", code=code)
-        print(json.dumps(dict(run_id=str(a.run_id), code=code)))
+        result = dict(run_id=str(a.run_id), code=code)
+        if runner.selected_id is not None:
+            result["sku"] = a.sku
+        print(json.dumps(result))
         return status
 
 
