@@ -38,7 +38,7 @@ python3 -m venv .git/scenario-env
 With the sandbox running:
 
 ```bash
-agentready run --store A --request "50 PLN bütçem var, bana M beden bir sweatshirt bul"
+agentready run --store A --request "Find me a size M hoodie for up to 50 PLN"
 agentready run --store A --product Hoodie --size M --budget 5000  # lowest in-stock catalogue price
 agentready run --store A --sku AR-008-M --budget 5000            # one quote, no order
 agentready suite --purchase                                       # the 10 YAML scenarios; one creates a mock order
@@ -49,15 +49,15 @@ agentready report --out .git/report --source .git/results.jsonl .git/agentready-
 `agentready --dry-run <command>` prints what would run without running it. Every command passes the exit codes of
 the scripts in `sandbox/` through unchanged.
 
-For quote-only Turkish requests, give one amount and currency (PLN → PL, EUR → DE, TL/TRY → TR),
-one size and one product. Examples include `M beden ceket istiyorum, bütçem 28,56 EUR` and
-`100 TL S beden tişört bul`. The parser accepts up to two decimal places. It rejects conflicting
+For quote-only English requests, give one amount and currency (PLN → PL, EUR → DE, TL/TRY → TR),
+one size and one product. Examples include `Show me a size M jacket for up to 28.56 EUR` and
+`Size S tee up to 100 TRY`. The parser accepts up to two decimal places. It rejects conflicting
 markets, unsupported phrases and purchase flags before contacting the store.
 
-With Ollama running locally and Qwen installed, use flexible Turkish phrasing for a quote:
+With Ollama running locally and Qwen installed, use flexible English phrasing for a quote:
 
 ```bash
-agentready run --store B --request-model qwen3:1.7b --request "M beden hoodie arıyorum, 30 EUR sınırım var."
+agentready run --store B --request-model qwen3:1.7b --request "I need a size M hoodie. My budget is 30 EUR."
 ```
 
 This sends the request to local Ollama only. Use one explicit supported product, S/M/L and
@@ -109,7 +109,7 @@ the unmodified UCP calculation. The runner still blocks mismatched quotes.
 
 ## Not built yet
 
-- Unrestricted natural language search. Turkish requests use a limited set of phrases and product names.
+- Unrestricted natural language search. English requests use a limited set of phrases and product names.
 - More than 30 scenarios across intent, consistency, attacks and guardrails; five runs per scenario everywhere.
 - A hosted model next to the local one.
 - An authorized external pilot and full staging checkout tests.

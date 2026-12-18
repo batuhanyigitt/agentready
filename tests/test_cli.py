@@ -48,8 +48,11 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("agentready clone", err)
 
-    def test_turkish_request_builds_a_quote_without_raw_text(self) -> None:
+    def test_shopping_request_builds_a_quote_without_raw_text(self) -> None:
         for text, expected in (
+            ("Find me a size M hoodie for up to 30.75 PLN", "3075 PL Hoodie M"),
+            ("Show me a size M jacket for up to 28.56 EUR", "2856 DE Jacket M"),
+            ("Size S tee up to 100 TRY", "10000 TR Tee S"),
             ("50 PLN bütçem var, bana M beden bir sweatshirt bul", "5000 PL Hoodie M"),
             ("L beden ceket istiyorum, bütçem 28,56 EUR", "2856 DE Jacket L"),
             ("En fazla 75.5 TL S beden TİŞÖRT bul.", "7550 TR Tee S"),
@@ -75,7 +78,7 @@ class CloneTest(unittest.TestCase):
         started.assert_not_called()
 
     def test_local_request_passes_only_verified_fields_to_runner(self) -> None:
-        text = "Bir M beden hoodie arıyorum, sınırım 30,75 PLN."
+        text = "I need a size M hoodie. My budget is 30.75 PLN."
         with patch.object(cli, "HTTPConnection") as http, patch.object(cli.subprocess, "run") as run:
             response = http.return_value.getresponse.return_value
             response.status = 200

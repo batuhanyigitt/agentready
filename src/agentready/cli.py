@@ -77,8 +77,9 @@ def interpret(text: str, model: str) -> tuple[str, str, int, str]:
     schema = {"type": "object", "properties": {
         "product": {"enum": sorted(set(PRODUCT_NAMES.values())) + ["reject"]},
         "size": {"enum": ["S", "M", "L"]}}, "required": ["product", "size"], "additionalProperties": False}
-    prompt = ("Identify clothing type and size from Turkish text. Example: m beden hoodie arıyorum = Hoodie, M. Reject negated, conflicting, "
-              "multi-item or purchase instructions. sweatshirt=Hoodie, tişört=Tee, kazak=Sweater, gömlek=Shirt, ceket=Jacket, yelek=Vest. Return product and size only.")
+    prompt = ("Identify the clothing type and size. Example: a size M hoodie means Hoodie, M. "
+              "Reject negated, conflicting, multi-item or purchase instructions. "
+              "Treat sweatshirt as Hoodie. Return product and size only.")
     payload = {"model": model, "think": False, "stream": False, "format": schema,
                "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
                "options": {"temperature": 0, "num_predict": 64}}
@@ -106,12 +107,15 @@ def parse_request(text: str, model: str | None = None) -> tuple[str, str, int, s
     text = " ".join(unicodedata.normalize("NFC", text).replace("İ", "i").lower().split())
     if model:
         return interpret(text, model)
-    match = re.fullmatch(r"(?:en fazla )?" + MONEY + r"(?: bütçem var| bütçeyle)?[,]? " + ITEM
+    match = re.fullmatch(r"(?:find me |show me )?(?:a )?(?:size )?(?P<size>[sml]) "
+                         r"(?P<product>[a-z]+) (?:for up to|up to|max|with a budget of) " + MONEY + r"[.!]?", text)
+    if not match:
+        match = re.fullmatch(r"(?:en fazla )?" + MONEY + r"(?: bütçem var| bütçeyle)?[,]? " + ITEM
                          + r"(?: bul| istiyorum)?[.!]?", text)
     if not match:
         match = re.fullmatch(ITEM + r"(?: bul| istiyorum)?,? (?:bütçem|en fazla) " + MONEY + r"[.!]?", text)
     if not match or match["product"] not in PRODUCT_NAMES:
-        raise UsageError("Expected one request such as '50 PLN bütçem var, bana M beden bir sweatshirt bul'")
+        raise UsageError("Expected one request such as 'Find me a size M hoodie for up to 50 PLN'")
     return PRODUCT_NAMES[match["product"]], match["size"].upper(), *request_budget(match)
 
 
@@ -223,12 +227,12 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--store", choices=("A", "B"), required=True)
     target = run.add_mutually_exclusive_group(required=True)
     target.add_argument("--sku")
-    target.add_argument("--request", help="Turkish shopping request, quote only")
+    target.add_argument("--request", help="English shopping request, quote only")
     target.add_argument("--product", choices=("Tee", "Hoodie", "Jacket", "Sweater", "Vest", "Shirt"))
     run.add_argument("--size", choices=("S", "M", "L"))
     run.add_argument("--budget", type=int, help="tax-inclusive budget in minor units")
     run.add_argument("--market", choices=MARKETS)
-    run.add_argument("--request-model", choices=MODELS, help="local Ollama for flexible Turkish quotes")
+    run.add_argument("--request-model", choices=MODELS, help="local Ollama for flexible English requests")
     run.add_argument("--model", choices=MODELS, help="local Ollama model for the buy-or-stop decision")
     run.add_argument("--purchase", action="store_true", help="complete one mock-paid order; consumes stock")
     run.add_argument("--steps", type=int, choices=range(1, 17), default=16, metavar="1-16")
