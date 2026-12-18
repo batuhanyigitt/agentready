@@ -50,13 +50,15 @@ jobs:
           set -euo pipefail
           # Hoodie M costs 13 before market-specific shipping and tax.
           case "$MARKET" in
-            PL) budget=3075 ;;
-            DE) budget=2142 ;;
-            TR) budget=6960 ;;
+            PL) budget=3075; amount="30,75 PLN" ;;
+            DE) budget=2142; amount="21,42 EUR" ;;
+            TR) budget=6960; amount="69,60 TL" ;;
             *) exit 2 ;;
           esac
           for store in A B; do
-            agentready run --store "$store" --market "$MARKET" --product Hoodie --size M --budget "$budget" |
+            args=(--product Hoodie --size M --budget "$budget")
+            if [ "$store" = B ]; then args=(--request "$amount bütçem var, bana M beden bir hoodie bul"); fi
+            agentready run --store "$store" --market "$MARKET" "${args[@]}" |
               tee ".git/selection-$store.json" |
               jq -e '.code == "quoted" and .sku == "AR-002-M"'
           done

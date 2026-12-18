@@ -54,6 +54,16 @@ one size and one product. Examples include `M beden ceket istiyorum, bütçem 28
 `100 TL S beden tişört bul`. The parser accepts up to two decimal places. It rejects conflicting
 markets, unsupported phrases and purchase flags before contacting the store.
 
+With Ollama running locally and Qwen installed, use flexible Turkish phrasing for a quote:
+
+```bash
+agentready run --store B --request-model qwen3:1.7b --request "M beden hoodie arıyorum, 30 EUR sınırım var."
+```
+
+This sends the request to local Ollama only. Use one explicit supported product, S/M/L and
+a numeric amount with currency. The CLI checks the model’s product and size against the text
+and computes the budget itself. Model errors stop the run. Offline dry runs do not support this option.
+
 For structured runs use either `--sku` or `--product` with `--size` (S, M, L). Selection uses the lowest in-stock
 catalogue price, then SKU for ties. The selected SKU appears in the result. The final budget check
 includes shipping and tax. An incomplete candidate response stops the run before adding to cart.

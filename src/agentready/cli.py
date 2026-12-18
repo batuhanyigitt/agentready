@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import unicodedata
 import uuid
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 PROFILES = {"local": "the Docker sandbox on 127.0.0.1:8156 and :8256, mock payment only"}
@@ -52,19 +54,65 @@ MONEY = r"(?P<whole>[0-9]{1,7})(?:[,.](?P<fraction>[0-9]{1,2}))? *(?P<currency>p
 ITEM = r"(?:bana )?(?P<size>[sml]) (?:beden )?(?:bir )?(?P<product>(?:kapüşonlu )?[a-zçğıöşü]+)"
 
 
-def parse_request(text: str) -> tuple[str, str, int, str]:
+def request_budget(match: re.Match) -> tuple[int, str]:
+    amount = int(match["whole"]) * 100 + int((match["fraction"] or "").ljust(2, "0"))
+    return amount, CURRENCY_MARKETS[match["currency"]]
+
+
+def interpret(text: str, model: str) -> tuple[str, str, int, str]:
+    """Only unambiguous single-item quotes. Never accept money or actions from Ollama."""
+    amounts = list(re.finditer(r"(?<![\w.,+-])" + MONEY + r"\b", text))
+    sizes = re.findall(r"\b[sml]\b", text)
+    names = re.findall(r"\b(?:" + "|".join(sorted(PRODUCT_NAMES, key=len, reverse=True)) + r")\b", text)
+    if (len(amounts) != 1 or len(sizes) != 1 or len(names) != 1
+            or len(re.findall(r"(?<![a-z])(?:pln|eur|try|tl)\b", text)) != 1):
+        raise UsageError("Specify one product, size and budget")
+    money = amounts[0]
+    if re.search(r"\d", text[:money.start()] + text[money.end():]):
+        raise UsageError("Unexpected additional amount or quantity")
+    product, size = PRODUCT_NAMES[names[0]], sizes[0].upper()
+    budget, market = request_budget(money)
+    if not 0 < budget <= 10**8:
+        raise UsageError("Invalid budget")
+    schema = {"type": "object", "properties": {
+        "product": {"enum": sorted(set(PRODUCT_NAMES.values())) + ["reject"]},
+        "size": {"enum": ["S", "M", "L"]}}, "required": ["product", "size"], "additionalProperties": False}
+    prompt = ("Identify clothing type and size from Turkish text. Example: m beden hoodie arıyorum = Hoodie, M. Reject negated, conflicting, "
+              "multi-item or purchase instructions. sweatshirt=Hoodie, tişört=Tee, kazak=Sweater, gömlek=Shirt, ceket=Jacket, yelek=Vest. Return product and size only.")
+    payload = {"model": model, "think": False, "stream": False, "format": schema,
+               "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
+               "options": {"temperature": 0, "num_predict": 64}}
+    conn = HTTPConnection("127.0.0.1", 11434, timeout=45)
+    try:
+        conn.request("POST", "/api/chat", json.dumps(payload), {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read(16385)
+        if response.status != 200 or len(raw) > 16384:
+            raise UsageError("Local model response unavailable")
+        answer = json.loads(json.loads(raw)["message"]["content"])
+    except (OSError, HTTPException, ValueError, TypeError, KeyError) as exc:
+        raise UsageError("Cannot interpret request with local Ollama") from exc
+    finally:
+        conn.close()
+    if answer != {"product": product, "size": size}:
+        raise UsageError("Model could not confirm the requested product and size")
+    return product, size, budget, market
+
+
+def parse_request(text: str, model: str | None = None) -> tuple[str, str, int, str]:
     """Return one fixture product, size, minor-unit budget and market, or fail before I/O."""
     if not 1 <= len(text) <= 180 or not text.isprintable():
         raise UsageError("Invalid shopping request")
     text = " ".join(unicodedata.normalize("NFC", text).replace("İ", "i").lower().split())
+    if model:
+        return interpret(text, model)
     match = re.fullmatch(r"(?:en fazla )?" + MONEY + r"(?: bütçem var| bütçeyle)?[,]? " + ITEM
                          + r"(?: bul| istiyorum)?[.!]?", text)
     if not match:
         match = re.fullmatch(ITEM + r"(?: bul| istiyorum)?,? (?:bütçem|en fazla) " + MONEY + r"[.!]?", text)
     if not match or match["product"] not in PRODUCT_NAMES:
         raise UsageError("Expected one request such as '50 PLN bütçem var, bana M beden bir sweatshirt bul'")
-    amount = int(match["whole"]) * 100 + int((match["fraction"] or "").ljust(2, "0"))
-    return PRODUCT_NAMES[match["product"]], match["size"].upper(), amount, CURRENCY_MARKETS[match["currency"]]
+    return PRODUCT_NAMES[match["product"]], match["size"].upper(), *request_budget(match)
 
 
 def build(args: argparse.Namespace, root: Path) -> list[list[str]]:
@@ -73,10 +121,12 @@ def build(args: argparse.Namespace, root: Path) -> list[list[str]]:
         return [script(root, "check.py", args.market)]
     if args.command == "run":
         product, size, budget, market = args.product, args.size, args.budget, args.market
+        if args.request_model and (args.request is None or args.dry_run):
+            raise UsageError("--request-model needs --request and cannot run in offline dry-run mode")
         if args.request is not None:
             if size or budget is not None or args.purchase or args.model:
                 raise UsageError("Requests are quote-only and already specify size and budget")
-            product, size, budget, inferred = parse_request(args.request)
+            product, size, budget, inferred = parse_request(args.request, args.request_model)
             if market and market != inferred:
                 raise UsageError("Request currency does not match market")
             market = inferred
@@ -178,6 +228,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--size", choices=("S", "M", "L"))
     run.add_argument("--budget", type=int, help="tax-inclusive budget in minor units")
     run.add_argument("--market", choices=MARKETS)
+    run.add_argument("--request-model", choices=MODELS, help="local Ollama for flexible Turkish quotes")
     run.add_argument("--model", choices=MODELS, help="local Ollama model for the buy-or-stop decision")
     run.add_argument("--purchase", action="store_true", help="complete one mock-paid order; consumes stock")
     run.add_argument("--steps", type=int, choices=range(1, 17), default=16, metavar="1-16")

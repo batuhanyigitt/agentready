@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -72,6 +73,42 @@ class CloneTest(unittest.TestCase):
             for extra in (("--market", "DE"), ("--purchase",), ("--budget", "1"), ("--size", "M")):
                 self.assertEqual(run_cli("run", "--store", "A", "--request", "50 PLN M hoodie", *extra)[0], 2)
         started.assert_not_called()
+
+    def test_local_request_passes_only_verified_fields_to_runner(self) -> None:
+        text = "Bir M beden hoodie arıyorum, sınırım 30,75 PLN."
+        with patch.object(cli, "HTTPConnection") as http, patch.object(cli.subprocess, "run") as run:
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"message": {"content": '{"product":"Hoodie","size":"M"}'}})
+            run.return_value.returncode = 0
+            self.assertEqual(run_cli("run", "--store", "A", "--request", text,
+                                     "--request-model", "qwen3:1.7b")[0], 0)
+            cmd = run.call_args.args[0]
+            self.assertIn("3075", cmd)
+            self.assertNotIn(text, cmd)
+            self.assertNotIn("--purchase", cmd)
+            self.assertEqual(cmd[-4:], ["--product", "Hoodie", "--size", "M"])
+
+    def test_bad_model_output_and_timeout_stop_before_store(self) -> None:
+        with patch.object(cli, "HTTPConnection") as http, patch.object(cli.subprocess, "run") as run:
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = [
+                json.dumps({"message": {"content": '{"product":"Hoodie","size":"L"}'}}),
+                json.dumps({"message": {"content": '{"product":"Hoodie","size":"M","purchase":true}'}}),
+                b"not json", TimeoutError()]
+            for _ in range(4):
+                self.assertEqual(run_cli("run", "--store", "B", "--request", "50 PLN M hoodie",
+                                         "--request-model", "qwen3:4b")[0], 2)
+            run.assert_not_called()
+
+    def test_ambiguous_requests_never_contact_model(self) -> None:
+        with patch.object(cli, "HTTPConnection") as http:
+            for text in ("M veya L hoodie 50 TL", "S ceket 20 EUR 50 TL", "M hoodie -1 EUR",
+                         "M hoodie 1.000 TL", "S kazak ve yelek 45 PLN"):
+                self.assertEqual(run_cli("run", "--store", "A", "--request", text,
+                                         "--request-model", "qwen3:4b")[0], 2)
+            http.assert_not_called()
 
     def test_run_quotes_only_by_default(self) -> None:
         code, out, _ = run_cli("--dry-run", "run", "--store", "A", "--sku", "AR-008-M", "--budget", "5000")
