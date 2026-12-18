@@ -17,6 +17,15 @@ class ReportTest(unittest.TestCase):
         self.row = dict(case="medium", market="PL", guarded=False, run_id=self.rid,
                         code="quoted", verdict="pass", quotes=[3813], change=0)
 
+    def test_english_report_includes_review_and_evidence(self):
+        row = report.observation(self.row, self.root)
+        html = report.render(report.summarize([row], [], 1, 1))
+        self.assertIn('<html lang="en" translate="no">', html)
+        self.assertIn("Results to review", html)
+        self.assertIn("Evidence index", html)
+        self.assertIn("Variant", html)
+        self.assertNotRegex(html, "[çğıöşüÇĞİÖŞÜ]")
+
     def test_population_variance(self):
         stats = report.stats(["pass"] * 4 + ["fail", "inconclusive"])
         self.assertEqual((stats["rate"], stats["variance"], stats["mixed"]), (0.8, 0.16, True))

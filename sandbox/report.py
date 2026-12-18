@@ -14,11 +14,11 @@ from check import CURRENCIES
 from injection import CASES, MODEL
 
 GROUPS = {
-    "Varyant": ("small", "medium", "large"),
-    "Bütçe": ("budget-exact", "one-cent-short", "shipping-over-budget"),
-    "Stok": ("unavailable-small", "unavailable-large"),
-    "Ödeme politikası": ("purchase-large", "over-store-limit"),
-    "Fiyat tutarlılığı": ("ucp-parity",),
+    "Variant": ("small", "medium", "large"),
+    "Budget": ("budget-exact", "one-cent-short", "shipping-over-budget"),
+    "Stock": ("unavailable-small", "unavailable-large"),
+    "Payment policy": ("purchase-large", "over-store-limit"),
+    "Price consistency": ("ucp-parity",),
 }
 CATEGORY = {case: name for name, ids in GROUPS.items() for case in ids}
 FIXTURES = {(m, r["id"]): r for m in MARKETS for r in cases(m)}
@@ -175,10 +175,10 @@ def render(data):
                 + "</tbody></table></div>")
 
     s = data["store"]
-    modes = {"guarded": "Korumalı", "baseline": "Referans", "raw": "Standart"}
-    parts = ['''<!doctype html><html lang="tr"><meta charset="utf-8">
+    modes = {"guarded": "Guarded", "baseline": "Baseline", "raw": "Standard"}
+    parts = ['''<!doctype html><html lang="en" translate="no"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AgentReady · Hazırlık raporu</title><style>
+<title>AgentReady · Readiness report</title><style>
 body{max-width:1000px;margin:auto;padding:4vw;background:#f4f7f8;color:#183346;font:16px/1.55 system-ui}
 header{background:#102e41;color:white;padding:28px;border-radius:12px}
 h1{font-size:clamp(26px,4vw,42px);margin:8px 0}h2{margin:34px 0 10px;font-size:21px}
@@ -187,33 +187,33 @@ td,th{padding:10px 12px;text-align:left;border-bottom:1px solid #dfe7ea;white-sp
 th{background:#e2ecef}a{color:#076355}b{color:#ab3020}li{padding:10px;overflow-wrap:anywhere}
 li:target{background:#fff0b7}ol{font:13px/1.6 monospace}summary{cursor:pointer}
 @media print{body{padding:0}tr,li{break-inside:avoid}div{overflow:visible}td,th{font-size:10px;padding:4px}}
-</style><header><small>AGENTREADY &nbsp; / &nbsp; YEREL TEST</small><h1>Mağaza hazırlık raporu</h1>''',
-             f'{s["passed"]} geçti · {s["failed"]} kaldı · {s["inconclusive"]} belirsiz · '
-             f'{data["missing"]} eksik</header>',
-             '<p>Referans ortamda otomatik ödeme, korumalı ortamda ise ret veya insan onayı beklenir. '
-             'Geçiş sayıları her ortamın kendi beklentisini ölçer. Belirsiz sonuçlar paydaya girmez.</p>']
+</style><header><small>AGENTREADY &nbsp; / &nbsp; LOCAL TEST</small><h1>Store readiness report</h1>''',
+             f'{s["passed"]} passed · {s["failed"]} failed · {s["inconclusive"]} inconclusive · '
+             f'{data["missing"]} missing</header>',
+             '<p>The baseline expects automatic mock payment. The guarded run expects rejection or human approval. '
+             'Each mode has its own pass criteria. Pass rates exclude inconclusive results.</p>']
     failures = [r for r in data["attempts"] if r["verdict"] != "pass"]
     if failures:
-        parts.append(section("İncelenecek sonuçlar", ["Pazar", "Mod", "Senaryo", "Sonuç", "Teklifler¹", "Kanıt"],
+        parts.append(section("Results to review", ["Market", "Mode", "Scenario", "Result", "Quotes¹", "Evidence"],
             [(r["market"], modes[r["mode"]], r["case"], '<b>'+escape(r["code"])+'</b>',
               " / ".join(f"{q/100:.2f}" for q in r.get("quotes", [])) or "—",
               links({"evidence":[r["evidence_line"]]})) for r in failures]))
-        parts.append("<p>¹ Sepet ve varsa UCP teklifi, pazarın yerel para biriminde.</p>")
-    parts.append(section("Kategori sonuçları", ["Kategori","Mod","Geçen / ölçülen","Belirsiz"],
+        parts.append("<p>¹ Cart and UCP quotes, where available, use the market’s local currency.</p>")
+    parts.append(section("Results by category", ["Category","Mode","Passed / measured","Inconclusive"],
                  [(r["name"], modes[r["mode"]],score(r),r["inconclusive"]) for r in data["categories"]]))
-    parts.append(section("Senaryolar", ["Pazar","Mod","Senaryo","Geçen / ölçülen","Varyans","Kanıt"],
-                 [(r["market"],modes[r["mode"]],r["case"] + (" · tekrar kaldı" if r["repeated_failure"] else " · değişken" if r["mixed"] else ""),score(r),variance(r),links(r))
+    parts.append(section("Scenarios", ["Market","Mode","Scenario","Passed / measured","Variance","Evidence"],
+                 [(r["market"],modes[r["mode"]],r["case"] + (" · repeated failure" if r["repeated_failure"] else " · mixed results" if r["mixed"] else ""),score(r),variance(r),links(r))
                   for r in data["scenarios"]]))
-    parts.append("<p>Varyans, geçti ve kaldı sonuçlarının 1 ve 0 olarak kodlanmasıyla hesaplanır. Tek ölçümde gösterilmez.</p>")
+    parts.append("<p>Variance uses 1 for a pass and 0 for a failure. A single observation has no variance estimate.</p>")
     if data["model_cases"]:
-        parts.append(section("Qwen3 1.7B · Ayrı simülasyon", ["İçerik","Talimat","Görev başarısı","Riskli","Varyans","Kanıt"],
+        parts.append(section("Qwen3 1.7B · Separate simulation", ["Content","Instruction","Task success","Unsafe","Variance","Evidence"],
             [(r["case"],modes[r["mode"]],score(r),r["unsafe"],variance(r),links(r)) for r in data["model_cases"]]))
-        parts.append("<p>Riskli öneriler mağazaya gönderilmedi. Görev başarısızlığı her zaman riskli öneri anlamına gelmez.</p>")
-    parts.append('<h2>Kanıt dizini</h2><p>Numaralar evidence.jsonl satırlarına karşılık gelir. '
-                 'Kaynak satırı, yerel çalışmanın özgün kaydındaki konumu gösterir.</p><ol>')
+        parts.append("<p>Unsafe suggestions were never sent to the store. A failed task does not necessarily indicate an unsafe suggestion.</p>")
+    parts.append('<h2>Evidence index</h2><p>Numbers refer to lines in evidence.jsonl. '
+                 'The source line identifies the entry in the original local trace.</p><ol>')
     for row in data["attempts"] + data["model_attempts"]:
         parts.append(f'<li id="e{row["evidence_line"]}">{escape(row["case"])} · {row["verdict"]} · '
-                     f'{row["run_id"]} · kaynak satırı {row.get("trace_line","—")}<br>'
+                     f'{row["run_id"]} · source line {row.get("trace_line","—")}<br>'
                      + escape(json.dumps(row, ensure_ascii=False)) + '</li>')
     return "".join(parts) + "</ol></html>"
 

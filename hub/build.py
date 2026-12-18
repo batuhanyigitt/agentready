@@ -122,7 +122,7 @@ def main(results, root, site):
             body += "".join(f'<section id="{m}">{views[key]}</section>' for m, views in markets.items())
         target = site / key
         target.mkdir(exist_ok=True)
-        (target / "index.html").write_text(f"""<!doctype html><html lang="en"><meta charset="utf-8">
+        (target / "index.html").write_text(f"""<!doctype html><html lang="en" translate="no"><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · Commerce demo</title>
         <style>body{{margin:0 auto;padding:3vw;max-width:920px;background:#f1f6f7;color:#163546;font:16px/1.55 system-ui}}
         header,section{{padding:clamp(16px,4vw,36px);border-radius:16px;background:white}}
