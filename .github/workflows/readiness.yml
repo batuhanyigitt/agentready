@@ -48,20 +48,23 @@ jobs:
       - name: Paired checkout cases (mock orders on a disposable store)
         id: compare
         run: |
-          set +e
-          agentready compare --market "$MARKET" --mode baseline --purchase | tee .git/results.jsonl
-          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          status=0
+          agentready compare --market "$MARKET" --mode baseline --purchase > .git/results.jsonl || status=$?
+          cat .git/results.jsonl
+          echo "exit=$status" >> "$GITHUB_OUTPUT"
       - name: Readiness report
         id: report
-        if: always()
+        if: ${{ !cancelled() && steps.compare.outputs.exit != '' }}
         run: |
-          set +e
-          agentready report --out .git/readiness --source .git/results.jsonl .git/agentready-runs
-          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          status=0
+          agentready report --out .git/readiness --source .git/results.jsonl .git/agentready-runs || status=$?
+          echo "exit=$status" >> "$GITHUB_OUTPUT"
           mkdir -p readiness-report
           cp .git/readiness/report.json .git/readiness/report.html .git/readiness/evidence.jsonl readiness-report/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
         with:
           name: readiness-${{ inputs.market }}
           path: readiness-report/
@@ -74,4 +77,4 @@ jobs:
           REPORT_EXIT: ${{ steps.report.outputs.exit }}
         run: |
           echo "compare exit: $COMPARE_EXIT, report exit: $REPORT_EXIT"
-          test "$REPORT_EXIT" = 0
+          test "$COMPARE_EXIT" = 0 && test "$REPORT_EXIT" = 0
