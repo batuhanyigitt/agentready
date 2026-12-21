@@ -213,6 +213,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
     sub = p.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("public", help="read public storefront metadata on an authorized host")
+
     def live(name: str, help_text: str) -> argparse.ArgumentParser:
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("--profile", choices=("local", "staging") if name in ("check", "run") else PROFILES, default="local",
@@ -258,6 +260,10 @@ def main(argv: list[str] | None = None) -> int:
         args.rest = extra  # report.py validates its own options
     elif extra:
         cli.error("unrecognized arguments: " + " ".join(extra))
+    if args.command == "public":
+        from . import public
+
+        return public.check(args.dry_run)
     try:
         root = find_root(Path(os.getcwd()))
         if getattr(args, "profile", None) == "staging":
