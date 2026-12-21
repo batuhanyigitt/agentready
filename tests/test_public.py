@@ -41,3 +41,16 @@ class PublicChecks(unittest.IsolatedAsyncioTestCase):
     def test_requires_permission(self, output):
         self.assertEqual(public.check(False), 2)
         self.assertEqual(json.loads(output.call_args.args[0])["code"], "not_authorized")
+
+    def test_partial_report_explains_timeout_and_empty_catalog(self):
+        report = public.render("shop.example", {"store_api": "ok", "ucp": "timeout",
+                                                "product": "empty_catalog"})
+        self.assertIn("1 of 3 checks passed", report)
+        self.assertIn("shop.example", report)
+        self.assertIn("inconclusive", report)
+        self.assertIn("No public products", report)
+
+    def test_report_escapes_values(self):
+        report = public.render("<script>", dict.fromkeys(public.PATHS, "<script>"))
+        self.assertNotIn("<script>", report)
+        self.assertIn("&lt;script&gt;", report)

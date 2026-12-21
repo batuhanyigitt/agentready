@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+from html import escape
 
 from . import staging
 
@@ -49,7 +50,41 @@ async def scan(host, read):
     return results
 
 
-def check(dry_run):
+def render(host, results):
+    labels = {
+        "store_api": ("Store API", "Check that the REST index advertises wc/store/v1."),
+        "ucp": ("UCP profile", "Check the public UCP document and its version field."),
+        "product": ("Product sample", "Check the first product’s ID, name, stock flag, price and currency."),
+    }
+    passed = sum(code == "ok" for code in results.values())
+    cards = []
+    for key, path in PATHS.items():
+        title, action = labels[key]
+        code = results[key]
+        if code == "ok":
+            action = "Passed"
+        elif code in {"timeout", "network_error"}:
+            action = "Retry after checking connectivity. This result is inconclusive."
+        elif code == "empty_catalog":
+            action = "No public products were returned. Confirm that a product is published."
+        cards.append(f'<section><h2>{title}</h2><code>GET {path}</code>'
+                     f'<p><strong>{escape(code)}</strong> · {action}</p></section>')
+    return f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentReady · {escape(host)}</title>
+<style>
+body{{max-width:760px;margin:auto;padding:4vw;background:#f4f7f8;color:#183346;
+font:16px/1.55 system-ui;overflow-wrap:anywhere}}
+header,section{{padding:20px;border-radius:12px;background:white;margin-bottom:12px;break-inside:avoid}}
+header{{background:#102e41;color:white}}h1,h2,p{{margin:6px 0}}h2{{font-size:20px}}
+strong{{color:#12586a}}code{{font-size:14px}}
+</style><header>AGENTREADY / STOREFRONT CHECKS<h1>{escape(host)}</h1>
+{passed} of {len(PATHS)} checks passed</header>
+{''.join(cards)}
+<footer>Read-only snapshot. Checkout, payments and full protocol compliance were not tested.</footer></html>"""
+
+
+def check(dry_run, html=None):
     try:
         host = staging.target()
     except staging.Refused:
@@ -65,5 +100,12 @@ def check(dry_run):
         print(json.dumps({"code": "cloud_client_required"}))
         return 2
     results = asyncio.run(scan(host, read_public))
+    if html:
+        try:
+            with open(html, "x", encoding="utf-8") as report:
+                report.write(render(host, results))
+        except OSError:
+            print(json.dumps({"version": 1, "checks": results, "code": "report_write_failed"}))
+            return 2
     print(json.dumps({"version": 1, "checks": results}))
     return 0 if all(value == "ok" for value in results.values()) else 1
